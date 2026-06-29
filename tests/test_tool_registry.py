@@ -287,6 +287,16 @@ class TestBuiltinRegistration:
         assert any(p.endswith("/usr/local/bin/pi") for p in paths)
         assert any(p.endswith("/opt/homebrew/bin/pi") for p in paths)
 
+    def test_copilot_registered_as_builtin(self) -> None:
+        reg = ToolRegistry()
+        _register_builtins(reg)
+        tool = reg.require("copilot")
+        assert tool.binary == "copilot"
+        assert tool.supports_headless is True
+        assert tool.supports_hooks is False
+        assert tool.supports_plan_mode is False
+        assert tool.task_via_args is True
+
 
 # ---------------------------------------------------------------------------
 # Custom tool registration from config

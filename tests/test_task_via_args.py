@@ -108,6 +108,56 @@ class TestClawcoreRegistration:
         assert "install.sh" in tool.install_hint
 
 
+# ── Copilot registration ────────────────────────────────────────────────
+
+
+class TestCopilotRegistration:
+    def test_copilot_is_registered_first_class(self) -> None:
+        tool = get_registry().get("copilot")
+        assert tool is not None
+        assert tool.name == "copilot"
+        assert tool.binary == "copilot"
+        assert tool.task_via_args is True
+        assert tool.supports_headless is True
+        assert tool.supports_plan_mode is False
+        assert tool.supports_hooks is False
+
+    def test_copilot_builds_oneshot_command(self) -> None:
+        tool = get_registry().get("copilot")
+        assert tool is not None
+        cmd = tool.get_command(prompt="fix the failing test")
+        assert shlex.split(cmd) == [
+            "copilot",
+            "-p",
+            "fix the failing test",
+            "-s",
+            "--allow-all-tools",
+            "--no-ask-user",
+        ]
+
+    def test_copilot_task_with_shell_metacharacters_is_safe(self) -> None:
+        tool = get_registry().get("copilot")
+        assert tool is not None
+        evil = "$(rm -rf /); `whoami`; a'b\"c"
+        cmd = tool.get_command(prompt=evil)
+        # The whole task survives as ONE argv element — no shell expansion.
+        assert shlex.split(cmd) == ["copilot", "-p", evil, "-s", "--allow-all-tools", "--no-ask-user"]
+
+    def test_copilot_model_passthrough_via_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("COPILOT_MODEL", "gpt-5.4")
+        tool = get_registry().get("copilot")
+        assert tool is not None
+        assert shlex.split(tool.get_command(prompt="t"))[-2:] == ["--model", "gpt-5.4"]
+
+    def test_copilot_known_paths_and_install_hint(self) -> None:
+        tool = get_registry().get("copilot")
+        assert tool is not None
+        paths = {str(p) for p in tool.get_known_paths()}
+        assert "/usr/local/bin/copilot" in paths
+        assert "/opt/homebrew/bin/copilot" in paths
+        assert "@github/copilot" in tool.install_hint
+
+
 class TestCustomTaskViaArgsFromConfig:
     def test_config_can_declare_task_via_args(self) -> None:
         registry = ToolRegistry()
@@ -286,6 +336,26 @@ class TestHeadlessTaskViaArgs:
         # No prompt is piped over stdin for task_via_args tools.
         assert mock_popen.call_args.kwargs["stdin"] is subprocess.DEVNULL
         mock_popen.return_value.stdin.write.assert_not_called()
+
+    @patch("open_orchestrator.core.agent_launcher.subprocess.Popen")
+    @patch("open_orchestrator.core.agent_launcher.try_resolve_binary", return_value="copilot")
+    def test_copilot_headless_uses_print_mode_argv(self, mock_which: MagicMock, mock_popen: MagicMock, tmp_path: Path) -> None:
+        """The built-in CopilotTool launches headless as a one-shot argv run."""
+        mock_popen.return_value = MagicMock(pid=11)
+        launcher, _ = _make_launcher(tmp_path)
+        with patch("open_orchestrator.core.agent_launcher._setup_pane_environment"):
+            launcher.launch(
+                LaunchRequest(
+                    branch="feat/wt",
+                    base_branch="main",
+                    ai_tool="copilot",
+                    mode=LaunchMode.HEADLESS,
+                    prompt="audit code",
+                )
+            )
+        argv = mock_popen.call_args.args[0]
+        assert argv == ["copilot", "-p", "audit code", "-s", "--allow-all-tools", "--no-ask-user"]
+        assert mock_popen.call_args.kwargs["stdin"] is subprocess.DEVNULL
 
     @patch("open_orchestrator.core.agent_launcher.subprocess.Popen")
     @patch("open_orchestrator.core.agent_launcher.try_resolve_binary", return_value="claude")
