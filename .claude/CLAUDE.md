@@ -4,7 +4,7 @@ The multi-provider **cockpit** for parallel AI coding: supervise Claude Code, Pi
 
 ## Primary interface
 
-The front door for humans is one command: **`owt`**, which launches the control plane (three lanes: NEEDS YOU / READY TO SHIP / IN FLIGHT). The whole loop runs from the keyboard — `n` start work (task → pick mode → confirm), `a` attach, `s` ship, `f` fix, `m` merge — and the footer shows only the keys that apply to the focused row. The command table below is the **CLI reference for scripting / CI**; it's the same set of actions, exposed for automation.
+The front door for humans is one command: **`owt`**, which launches the control plane (three lanes: NEEDS YOU / READY TO SHIP / IN FLIGHT). The whole loop runs from the keyboard — `n` start work (task → pick mode → confirm), `a` attach, `s` ship, `d` diff (suspend to `git diff` + pager), `f` fix, `m` merge — and the footer shows only the keys that apply to the focused row. The command table below is the **CLI reference for scripting / CI**; it's the same set of actions, exposed for automation.
 
 ## Two keepers (what this project is)
 
@@ -29,6 +29,7 @@ Engine features that competed with the AI platform itself (AI planning/DAG, orch
 | `owt send --working "msg"` | | Broadcast to WORKING worktrees only |
 | `owt merge <name>` | `owt m` | Two-phase merge + Conflict Guard + auto-cleanup (`--rebase`, `--strategy`, `--leave-conflicts`) |
 | `owt ship <name>` | | Commit + merge + delete in one shot |
+| `owt ship <name> --pr` | | Push branch + open a GitHub PR instead of merging (worktree/session left intact) |
 | `owt delete <name>` | `owt rm` | Delete worktree + session + status |
 | `owt queue` | | Show optimal merge order for completed worktrees |
 | `owt queue --ship` | | Ship all completed worktrees in optimal order |

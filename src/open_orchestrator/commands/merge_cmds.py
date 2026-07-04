@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from open_orchestrator.core.merge import MergeManager
 
 import click
 from rich.table import Table
@@ -54,6 +59,58 @@ def _auto_commit_dirty_files(worktree_path: str | Path, branch: str, commit_mess
     return msg
 
 
+def _ship_pr(
+    name: str,
+    branch: str,
+    source_path: str | Path,
+    target: str,
+    commit_message: str | None,
+    yes: bool,
+    merge_manager: MergeManager,
+) -> None:
+    """Push ``branch`` to origin and open a GitHub PR — leaves worktree/session intact."""
+    from git import Repo
+
+    from open_orchestrator.core.merge import MergeError
+
+    repo = Repo(source_path)
+    dirty = repo.is_dirty(untracked_files=True)
+
+    if not yes:
+        console.print("\n[bold]Ship plan (PR mode):[/bold]")
+        if dirty:
+            console.print("  1. Commit uncommitted changes")
+        else:
+            console.print("  1. [dim]No uncommitted changes[/dim]")
+        console.print(f"  2. Push {branch} to origin")
+        console.print(f"  3. Open a GitHub PR: {branch} → {target}")
+        if not click.confirm("\nProceed?"):
+            console.print("[yellow]Aborted.[/yellow]")
+            return
+
+    if dirty:
+        _auto_commit_dirty_files(source_path, branch, commit_message)
+
+    try:
+        url = merge_manager.create_pr(branch, target)
+    except MergeError as e:
+        raise click.ClickException(str(e)) from e
+
+    console.print(f"\n[bold green]PR opened:[/bold green] {url}")
+    _mark_pr_open_best_effort(name, url, merge_manager.wt_manager.git_root)
+
+
+def _mark_pr_open_best_effort(name: str, url: str, git_root: str | Path) -> None:
+    """Note the open PR in the status DB. Never blocks on failure — the PR is
+    already open by the time this runs, so a status-write hiccup shouldn't
+    read as a failed ``ship --pr``."""
+    from open_orchestrator.core.status import StatusTracker, runtime_status_config
+    from open_orchestrator.models.status import AIActivityStatus
+
+    with contextlib.suppress(Exception):
+        StatusTracker(runtime_status_config(git_root)).update_task(name, f"PR open: {url}", AIActivityStatus.WAITING)
+
+
 def _ship_branch(
     branch_name: str,
     base_branch: str | None,
@@ -62,6 +119,7 @@ def _ship_branch(
     leave_conflicts: bool,
     strategy: str | None,
     rebase: bool,
+    create_pr: bool,
 ) -> None:
     """Ship a branch-mode session: commit, merge, and clean up."""
     from git import Repo
@@ -74,6 +132,11 @@ def _ship_branch(
         raise click.ClickException(str(e)) from e
 
     target = base_branch or merge_manager.get_base_branch(branch_name)
+
+    if create_pr:
+        _ship_pr(branch_name, branch_name, merge_manager.wt_manager.git_root, target, commit_message, yes, merge_manager)
+        return
+
     repo = Repo(merge_manager.wt_manager.git_root)
 
     dirty = repo.is_dirty(untracked_files=True)
@@ -318,6 +381,12 @@ def merge_worktree(
 @click.option("--leave-conflicts", is_flag=True, help="Leave merge in-progress for manual resolution.")
 @click.option("--strategy", type=click.Choice(["ours", "theirs"]), help="Conflict resolution strategy (-X).")
 @click.option("--rebase", is_flag=True, help="Rebase onto base before merging (linear history).")
+@click.option(
+    "--pr",
+    "create_pr",
+    is_flag=True,
+    help="Push the branch and open a GitHub PR instead of merging. Leaves worktree/session intact.",
+)
 def ship_worktree(
     worktree_name: str,
     base_branch: str | None,
@@ -326,6 +395,7 @@ def ship_worktree(
     leave_conflicts: bool,
     strategy: str | None,
     rebase: bool,
+    create_pr: bool,
 ) -> None:
     """Commit, merge, and clean up a worktree in one shot.
 
@@ -333,12 +403,21 @@ def ship_worktree(
     its base (main/master), then tears down the worktree + tmux
     session + status tracking. Auto-detects branch-mode sessions.
 
+    With --pr, pushes the branch and opens a GitHub PR instead of
+    merging — the worktree, tmux session, and status stay intact.
+
     Examples:
         owt ship auth-jwt
         owt ship my-feature --base develop
         owt ship my-feature -m "feat: add auth flow"
+        owt ship my-feature --pr
     """
     from open_orchestrator.core.merge import MergeConflictError, MergeError, MergeManager, MergeStatus
+
+    if create_pr and (rebase or strategy or leave_conflicts):
+        raise click.ClickException(
+            "--pr pushes and opens a PR instead of merging; --rebase/--strategy/--leave-conflicts don't apply."
+        )
 
     branch_mode = _detect_session_type(worktree_name)
 
@@ -351,6 +430,7 @@ def ship_worktree(
             leave_conflicts,
             strategy,
             rebase,
+            create_pr,
         )
         return
 
@@ -374,6 +454,12 @@ def ship_worktree(
             target = merge_manager.get_base_branch(worktree.branch)
         except MergeError as e:
             raise click.ClickException(str(e)) from e
+
+    if create_pr:
+        if worktree.is_detached:
+            raise click.ClickException("Cannot open a PR from a detached HEAD worktree")
+        _ship_pr(worktree.name, worktree.branch, worktree.path, target, commit_message, yes, merge_manager)
+        return
 
     # Check for uncommitted changes
     dirty_files = merge_manager.check_uncommitted_changes(worktree_name)

@@ -54,6 +54,7 @@ def _make_worktree(name: str = "feat-x", branch: str = "feat/x") -> MagicMock:
     wt.branch = branch
     wt.path = Path("/tmp/owt-test") / name
     wt.is_main = False
+    wt.is_detached = False
     return wt
 
 
@@ -354,6 +355,117 @@ class TestShipCommand:
         assert result.exit_code == 0, result.output
         assert "shipped" in result.output.lower()
         mm.merge.assert_called_once()
+
+
+class TestShipPr:
+    """``owt ship --pr``: push + gh pr create, no merge, no teardown."""
+
+    def test_help_lists_pr_option(self, runner: CliRunner, main_cli: click.Group) -> None:
+        result = runner.invoke(main_cli, ["ship", "--help"])
+        assert result.exit_code == 0
+        assert "--pr" in result.output
+
+    def test_pr_with_rebase_flag_errors(self, runner: CliRunner, main_cli: click.Group) -> None:
+        result = runner.invoke(main_cli, ["ship", "feat-x", "--pr", "--rebase", "-y"])
+        assert result.exit_code != 0
+        combined = result.output + (result.stderr or "")
+        assert "--pr" in combined
+
+    def test_pr_with_strategy_flag_errors(self, runner: CliRunner, main_cli: click.Group) -> None:
+        result = runner.invoke(main_cli, ["ship", "feat-x", "--pr", "--strategy", "ours", "-y"])
+        assert result.exit_code != 0
+
+    def test_pr_with_leave_conflicts_flag_errors(self, runner: CliRunner, main_cli: click.Group) -> None:
+        result = runner.invoke(main_cli, ["ship", "feat-x", "--pr", "--leave-conflicts", "-y"])
+        assert result.exit_code != 0
+
+    def test_pr_skips_merge_and_teardown(self, runner: CliRunner, main_cli: click.Group) -> None:
+        mm = _make_merge_manager()
+        mm.create_pr.return_value = "https://github.com/x/y/pull/7"
+        worktree = _make_worktree()
+        wt_manager = MagicMock()
+        wt_manager.get.return_value = worktree
+
+        with (
+            patch("open_orchestrator.commands.merge_cmds._detect_session_type", return_value=False),
+            patch("open_orchestrator.commands.merge_cmds.get_worktree_manager", return_value=wt_manager),
+            patch("open_orchestrator.core.merge.MergeManager", return_value=mm),
+            patch("open_orchestrator.commands.merge_cmds.teardown_worktree") as mock_teardown,
+            patch("git.Repo") as mock_repo_cls,
+            patch("open_orchestrator.core.status.StatusTracker"),
+        ):
+            mock_repo_cls.return_value.is_dirty.return_value = False
+            result = runner.invoke(main_cli, ["ship", "feat-x", "--pr", "-y"])
+
+        assert result.exit_code == 0, result.output
+        assert "pull/7" in result.output
+        mm.create_pr.assert_called_once_with("feat/x", "main")
+        mm.merge.assert_not_called()
+        mock_teardown.assert_not_called()
+
+    def test_pr_dirty_worktree_autocommits_first(self, runner: CliRunner, main_cli: click.Group) -> None:
+        mm = _make_merge_manager()
+        mm.create_pr.return_value = "https://github.com/x/y/pull/9"
+        worktree = _make_worktree()
+        wt_manager = MagicMock()
+        wt_manager.get.return_value = worktree
+
+        with (
+            patch("open_orchestrator.commands.merge_cmds._detect_session_type", return_value=False),
+            patch("open_orchestrator.commands.merge_cmds.get_worktree_manager", return_value=wt_manager),
+            patch("open_orchestrator.core.merge.MergeManager", return_value=mm),
+            patch("open_orchestrator.commands.merge_cmds.teardown_worktree") as mock_teardown,
+            patch("open_orchestrator.commands.merge_cmds._auto_commit_dirty_files") as mock_autocommit,
+            patch("git.Repo") as mock_repo_cls,
+            patch("open_orchestrator.core.status.StatusTracker"),
+        ):
+            mock_repo_cls.return_value.is_dirty.return_value = True
+            result = runner.invoke(main_cli, ["ship", "feat-x", "--pr", "-y"])
+
+        assert result.exit_code == 0, result.output
+        mock_autocommit.assert_called_once()
+        mm.create_pr.assert_called_once_with("feat/x", "main")
+        mock_teardown.assert_not_called()
+
+    def test_pr_branch_mode_calls_create_pr(self, runner: CliRunner, main_cli: click.Group) -> None:
+        mm = _make_merge_manager()
+        mm.create_pr.return_value = "https://github.com/x/y/pull/11"
+
+        with (
+            patch("open_orchestrator.commands.merge_cmds._detect_session_type", return_value=True),
+            patch("open_orchestrator.core.merge.MergeManager", return_value=mm),
+            patch("open_orchestrator.commands.merge_cmds.teardown_worktree") as mock_teardown,
+            patch("git.Repo") as mock_repo_cls,
+            patch("open_orchestrator.core.status.StatusTracker"),
+        ):
+            mock_repo_cls.return_value.is_dirty.return_value = False
+            result = runner.invoke(main_cli, ["ship", "my-branch", "--pr", "-y"])
+
+        assert result.exit_code == 0, result.output
+        mm.create_pr.assert_called_once_with("my-branch", "main")
+        mock_teardown.assert_not_called()
+
+    def test_pr_create_pr_failure_raises_click_exception(self, runner: CliRunner, main_cli: click.Group) -> None:
+        from open_orchestrator.core.merge import MergeError
+
+        mm = _make_merge_manager()
+        mm.create_pr.side_effect = MergeError("gh: not authenticated")
+        worktree = _make_worktree()
+        wt_manager = MagicMock()
+        wt_manager.get.return_value = worktree
+
+        with (
+            patch("open_orchestrator.commands.merge_cmds._detect_session_type", return_value=False),
+            patch("open_orchestrator.commands.merge_cmds.get_worktree_manager", return_value=wt_manager),
+            patch("open_orchestrator.core.merge.MergeManager", return_value=mm),
+            patch("git.Repo") as mock_repo_cls,
+        ):
+            mock_repo_cls.return_value.is_dirty.return_value = False
+            result = runner.invoke(main_cli, ["ship", "feat-x", "--pr", "-y"])
+
+        assert result.exit_code != 0
+        combined = result.output + (result.stderr or "")
+        assert "not authenticated" in combined
 
 
 # ---------------------------------------------------------------------------

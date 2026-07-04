@@ -12,6 +12,7 @@ You don't need this page for everyday work. Run `owt` and drive the [control pla
 | `↑ ↓` / `j k` | Move between rows; the footer shows the focused row's actions |
 | `a` | Attach to the focused worktree's agent session |
 | `s` | Ship the focused worktree (commit + merge + delete) |
+| `d` | Review the diff (suspends to `git diff` + your pager) |
 | `f` / `m` | Fix conflicts · merge |
 | `q` | Quit |
 
@@ -37,6 +38,7 @@ The full verb list below is the same set of actions exposed for **scripting and 
 | `owt send --working "msg"` | | Broadcast to WORKING worktrees only |
 | `owt merge <name>` | `owt m` | Two-phase merge + Conflict Guard + cleanup (`--rebase`, `--strategy`, `--leave-conflicts`) |
 | `owt ship <name>` | | Commit + merge + delete in one shot |
+| `owt ship <name> --pr` | | Push branch + open a GitHub PR instead of merging (worktree/session left intact) |
 | `owt delete <name>` | `owt rm` | Delete worktree + session + status |
 | `owt queue` | | Show optimal merge order (with overlap counts) for completed worktrees |
 | `owt queue --ship` | | Ship all completed worktrees in optimal order |
@@ -64,12 +66,12 @@ Running `owt` with no arguments launches the **control plane** — a prioritized
   ▸ NEEDS YOU      (1)
   ▶ auth-jwt        merge conflict — needs manual resolution   [f] [a]
   ▸ READY TO SHIP  (2)
-    fix-login       +3 commits · queued #1/2                   [s] [a]
-    docs-update     +1 commits · queued #2/2 · 1 overlap       [s] [a]
+    fix-login       +3 commits · queued #1/2                   [s] [d] [a]
+    docs-update     +1 commits · queued #2/2 · 1 overlap       [s] [d] [a]
   ▸ IN FLIGHT      (1)
     api-refactor    45m · opencode · Refactoring REST routes   [a]
 
-  ↑↓ nav | n new | s ship | a attach | q quit
+  ↑↓ nav | n new | s ship | d diff | a attach | q quit
 ```
 
 **Starting work (`n`):** press `n` from anywhere to begin a task without leaving the UI:
@@ -82,7 +84,7 @@ This is the only thing you need to start work; the `owt new` verbs exist for scr
 
 **Lanes (priority order):**
 - **NEEDS YOU** — merge conflicts and BLOCKED/ERROR status
-- **READY TO SHIP** — completed worktrees in optimal merge order with the `[s]hip` action and per-worktree overlap counts
+- **READY TO SHIP** — completed worktrees in optimal merge order with `[s]hip`/`[d]iff` actions and per-worktree overlap counts
 - **IN FLIGHT** — WORKING agents with elapsed time + provider + last task message
 
 **Row verbs:**
@@ -91,6 +93,7 @@ This is the only thing you need to start work; the `owt new` verbs exist for scr
 |-----|--------|------------------|
 | `n` | new — start work (task → mode pick → confirm) | always available |
 | `s` | ship (commit + merge + delete via confirm) | READY TO SHIP |
+| `d` | diff — suspend to `git diff base...branch` + your pager | READY TO SHIP |
 | `a` | attach (hand off via active backend) | every lane |
 | `f` | fix (open conflicted files in `$EDITOR`) | NEEDS YOU |
 | `m` | merge (without ship's cleanup) | READY TO SHIP |
@@ -181,6 +184,14 @@ owt merge auth-jwt --rebase            # Rebase for linear history
 owt merge auth-jwt --strategy theirs   # Bias conflict resolution (ours|theirs)
 owt merge auth-jwt --leave-conflicts   # Keep merge in-progress for manual resolution
 owt merge auth-jwt --keep              # Keep worktree after merging
+```
+
+### PR-based shipping
+```bash
+owt ship auth-jwt --pr                 # Commit + push + open a GitHub PR
+owt ship auth-jwt --pr --base develop  # Target a base branch other than main
+# -> Worktree, tmux session, and status stay intact — no local merge, no cleanup
+# -> Requires an 'origin' remote and the gh CLI (authenticated)
 ```
 
 ### CI/CD headless mode

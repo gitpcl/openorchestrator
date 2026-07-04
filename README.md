@@ -11,7 +11,7 @@ You own the cockpit; the AI tools own the engine.
 **The primary interface is one command: `owt`.** It launches the **control plane** — a Textual decision surface with three prioritized sections (empty sections hidden, so the most important thing is always on top) where you run the whole loop without memorizing CLI verbs:
 
 - **`n`** — start work: type a task, pick how to run it (one worktree, or a native plan-first workflow), confirm.
-- **`a`** — jump into the agent's session. **`s`** — ship a finished worktree. The footer shows exactly the keys that apply to the row you're on.
+- **`a`** — jump into the agent's session. **`s`** — ship a finished worktree. **`d`** — review its diff first. The footer shows exactly the keys that apply to the row you're on.
 
 Each `owt new` auto-generates a branch name, creates the worktree, installs dependencies, copies `.env`, and starts your chosen AI tool. The CLI verbs below are the same actions exposed for scripting and CI — you rarely need to type them by hand.
 
@@ -21,7 +21,7 @@ Each `owt new` auto-generates a branch name, creates the worktree, installs depe
 
 ## Highlights
 
-- **Control Plane cockpit** — the front door. Press `[n]ew` to start work (one worktree or a native plan-first workflow); each row exposes verb actions (`[s]hip`, `[a]ttach`, `[f]ix`, `[m]erge`); the footer is context-sensitive — it shows only the keys that apply to the focused row; empty lanes hidden. One persistent board across long-lived worktrees — something native tooling doesn't give you.
+- **Control Plane cockpit** — the front door. Press `[n]ew` to start work (one worktree or a native plan-first workflow); each row exposes verb actions (`[s]hip`, `[d]iff`, `[a]ttach`, `[f]ix`, `[m]erge`); the footer is context-sensitive — it shows only the keys that apply to the focused row; empty lanes hidden. One persistent board across long-lived worktrees — something native tooling doesn't give you.
 - **Conflict Guard** — real-time file-overlap detection between parallel agents; the merge queue surfaces an overlap count per worktree and warns before merge when two branches touch the same files. This is the safety net that makes running many agents at once sane.
 - **Multi-provider plugin layer** — built-in support for **Claude Code, Pi, OpenCode, Droid, and ClawCore** (a one-shot code-as-action engine); register custom AI tools via config without code changes, including one-shot tools that take the task as argv (`task_via_args`). `owt new --ai-tool <name>` picks the engine per worktree; auto-detection picks the best installed tool when you don't.
 - **Native workflow launch** — `owt new "task" --workflow` starts a plan-first native Claude Code workflow in a managed worktree and tracks it on the board alongside everything else. owt supervises native; it doesn't replace it.
@@ -79,6 +79,7 @@ owt
 | `↑ ↓` | Move between rows; the footer updates to show that row's available actions |
 | `a` | Jump into the focused worktree's agent session |
 | `s` | Ship the focused READY TO SHIP worktree (commit + merge + delete) |
+| `d` | Review the diff (suspends to `git diff` + your pager) before shipping |
 | `f` / `m` | Fix conflicts · merge |
 | `q` | Quit |
 
@@ -90,6 +91,7 @@ owt new "Build the billing system" --workflow     # what 'n' → native plan-fir
 owt new "Port the parser to Rust" --ai-tool droid # supervise a different provider in its own worktree
 owt send auth-jwt "Fix the failing tests"          # message an agent
 owt ship auth-jwt                                  # what 's' runs
+owt ship auth-jwt --pr                             # push + open a GitHub PR instead of merging
 ```
 
 See [docs/commands.md](docs/commands.md) for the full reference.

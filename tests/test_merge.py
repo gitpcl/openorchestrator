@@ -1125,3 +1125,88 @@ class TestMergeFinallyDetachedHead:
 
         assert result.status == MergeStatus.SUCCESS
         git_repo.git.worktree("remove", str(wt_path), "--force")
+
+
+class TestCreatePr:
+    """Tests for MergeManager.create_pr — push + gh pr create."""
+
+    @pytest.fixture()
+    def origin_repo(self, tmp_path: Path) -> Path:
+        """A real bare repo standing in for the GitHub remote."""
+        bare_path = tmp_path.parent / f"{tmp_path.name}-origin.git"
+        Repo.init(bare_path, bare=True)
+        return bare_path
+
+    @staticmethod
+    def _commit_on_new_branch(git_repo: Repo, branch: str) -> None:
+        git_repo.git.checkout("-b", branch)
+        (Path(git_repo.working_dir) / "new.txt").write_text("hello")
+        git_repo.index.add(["new.txt"])
+        git_repo.index.commit("Add new.txt")
+
+    def test_no_origin_remote_raises(self, merge_manager: MergeManager):
+        with pytest.raises(MergeError, match="No 'origin' remote"):
+            merge_manager.create_pr("feat/test", "main")
+
+    def test_no_commits_ahead_raises(self, merge_manager: MergeManager, git_repo: Repo, origin_repo: Path):
+        git_repo.create_remote("origin", str(origin_repo))
+        base = git_repo.active_branch.name
+        with pytest.raises(MergeError, match="No commits ahead"):
+            merge_manager.create_pr(base, base)
+
+    def test_pushes_branch_and_returns_pr_url(
+        self, merge_manager: MergeManager, git_repo: Repo, origin_repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        git_repo.create_remote("origin", str(origin_repo))
+        base = git_repo.active_branch.name
+        self._commit_on_new_branch(git_repo, "feat/test")
+
+        monkeypatch.setattr(
+            "open_orchestrator.core.merge.run_with_class_timeout",
+            lambda *a, **k: MagicMock(returncode=0, stdout="https://github.com/x/y/pull/7\n", stderr=""),
+        )
+        url = merge_manager.create_pr("feat/test", base)
+
+        assert url == "https://github.com/x/y/pull/7"
+        remote_repo = Repo(str(origin_repo))
+        assert "feat/test" in [h.name for h in remote_repo.heads]
+
+    def test_push_failure_raises_merge_error(self, merge_manager: MergeManager, git_repo: Repo) -> None:
+        # A remote pointing nowhere makes the push fail for real — no need
+        # to mock GitPython's dynamically-dispatched Git.push.
+        git_repo.create_remote("origin", "/nonexistent/origin.git")
+        base = git_repo.active_branch.name
+        self._commit_on_new_branch(git_repo, "feat/test")
+
+        with pytest.raises(MergeError, match="Push failed"):
+            merge_manager.create_pr("feat/test", base)
+
+    def test_gh_missing_raises_merge_error(
+        self, merge_manager: MergeManager, git_repo: Repo, origin_repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from open_orchestrator.core._path import BinaryNotFoundError
+
+        git_repo.create_remote("origin", str(origin_repo))
+        base = git_repo.active_branch.name
+        self._commit_on_new_branch(git_repo, "feat/test")
+
+        def _raise(name: str) -> str:
+            raise BinaryNotFoundError(name, ())
+
+        monkeypatch.setattr("open_orchestrator.core.merge.resolve_binary", _raise)
+        with pytest.raises(MergeError, match="gh"):
+            merge_manager.create_pr("feat/test", base)
+
+    def test_gh_failure_surfaces_stderr(
+        self, merge_manager: MergeManager, git_repo: Repo, origin_repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        git_repo.create_remote("origin", str(origin_repo))
+        base = git_repo.active_branch.name
+        self._commit_on_new_branch(git_repo, "feat/test")
+
+        monkeypatch.setattr(
+            "open_orchestrator.core.merge.run_with_class_timeout",
+            lambda *a, **k: MagicMock(returncode=1, stdout="", stderr="run gh auth login"),
+        )
+        with pytest.raises(MergeError, match="gh auth login"):
+            merge_manager.create_pr("feat/test", base)

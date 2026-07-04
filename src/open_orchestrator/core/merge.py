@@ -6,6 +6,7 @@ conflict detection and optional auto-cleanup.
 
 import contextlib
 import logging
+import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -14,6 +15,8 @@ from typing import Any
 from git import Repo
 from git.exc import GitCommandError
 
+from open_orchestrator.core._path import BinaryNotFoundError, resolve_binary
+from open_orchestrator.core._subprocess import GIT_TIMEOUT, run_with_class_timeout
 from open_orchestrator.core.status import runtime_status_config
 from open_orchestrator.core.worktree import WorktreeManager, WorktreeNotFoundError
 from open_orchestrator.models.status import AIActivityStatus
@@ -224,6 +227,58 @@ class MergeManager:
             return int(output.strip())
         except GitCommandError:
             return 0
+
+    def create_pr(self, source_branch: str, base_branch: str) -> str:
+        """Push ``source_branch`` to origin and open a GitHub PR via ``gh``.
+
+        Args:
+            source_branch: The branch to push and open a PR from.
+            base_branch: The PR's target branch.
+
+        Returns:
+            The created PR's URL.
+
+        Raises:
+            MergeError: No ``origin`` remote, nothing to open a PR for, the
+                push was rejected, ``gh`` isn't installed, or ``gh pr
+                create`` exited non-zero (not authenticated, PR already
+                exists, etc. — gh's own message is surfaced as-is).
+        """
+        if not any(r.name == "origin" for r in self.repo.remotes):
+            raise MergeError("No 'origin' remote configured — cannot push")
+
+        if self.count_commits_ahead(source_branch, base_branch) == 0:
+            raise MergeError(f"No commits ahead of '{base_branch}' — nothing to open a PR for")
+
+        try:
+            self.repo.git.push("-u", "origin", source_branch, kill_after_timeout=GIT_TIMEOUT)
+        except GitCommandError as err:
+            raise MergeError(f"Push failed: {err.stderr or err}") from err
+
+        try:
+            gh_bin = resolve_binary("gh")
+        except BinaryNotFoundError as err:
+            raise MergeError(str(err)) from err
+
+        try:
+            result = run_with_class_timeout(
+                [gh_bin, "pr", "create", "--head", source_branch, "--base", base_branch, "--fill"],
+                "gh",
+                capture_output=True,
+                text=True,
+                cwd=str(self.wt_manager.git_root),
+            )
+        except subprocess.TimeoutExpired as err:
+            raise MergeError(f"gh pr create timed out: {err}") from err
+
+        if result.returncode != 0:
+            raise MergeError(result.stderr.strip() or "gh pr create failed")
+
+        stdout: str = result.stdout
+        lines = [line for line in stdout.strip().splitlines() if line.strip()]
+        if not lines:
+            raise MergeError("gh pr create produced no output")
+        return lines[-1].strip()
 
     def plan_merge_order(
         self,
