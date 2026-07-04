@@ -2,14 +2,42 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import pytest
 
+from open_orchestrator.core import control_plane_view as cpv
 from open_orchestrator.core.control_plane_view import (
     SECTION_ORDER,
     ControlPlaneApp,
     SectionWidget,
 )
 from open_orchestrator.models.control_plane import ControlPlaneRow, RowAction, SectionKind
+
+
+def _recording_suspend(sink: dict[str, object]):  # noqa: ANN202
+    """Fake ``App.suspend()`` that records it ran instead of touching a tty."""
+
+    @contextlib.contextmanager
+    def _suspend():  # noqa: ANN202
+        sink["suspended"] = True
+        yield
+
+    return _suspend
+
+
+def _seed_ready_to_ship_row(app: ControlPlaneApp, *actions: RowAction, worktree: str = "wt") -> None:
+    row = ControlPlaneRow(
+        id=f"ship:{worktree}",
+        section=SectionKind.READY_TO_SHIP,
+        name=worktree,
+        summary="+1 commits",
+        actions=actions,
+        meta={"worktree": worktree},
+    )
+    app._sections[SectionKind.READY_TO_SHIP] = [row]
+    app._focus.section = SECTION_ORDER.index(SectionKind.READY_TO_SHIP)
+    app._focus.row = 0
 
 
 @pytest.fixture(autouse=True)
@@ -110,3 +138,81 @@ async def test_footer_reflects_focused_row_actions(tmp_path) -> None:  # noqa: A
         # Actions not on the row must not appear.
         assert "fix" not in footer
         assert "dismiss" not in footer
+
+
+@pytest.mark.asyncio
+async def test_footer_shows_diff_for_ready_row(tmp_path) -> None:  # noqa: ANN001
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _seed_ready_to_ship_row(app, RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH)
+        footer = app._build_footer()
+        assert "diff" in footer
+
+
+@pytest.mark.asyncio
+async def test_diff_key_suspends_and_runs_git(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """Pressing ``d`` on a diffable row suspends the app and shells to git."""
+    monkeypatch.setattr(cpv, "resolve_diff_refs", lambda repo_root, wt: ("main", "feat/x"))
+    monkeypatch.setattr(cpv, "has_diff", lambda repo_root, base, branch: True)
+    monkeypatch.setattr(
+        cpv,
+        "build_diff_args",
+        lambda repo_root, base, branch: ["git", "-C", repo_root, "diff", f"{base}...{branch}"],
+    )
+
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(cpv.subprocess, "run", lambda args, **kw: captured.__setitem__("args", args))
+
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _seed_ready_to_ship_row(app, RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH)
+        monkeypatch.setattr(app, "suspend", _recording_suspend(captured))
+        await pilot.press("d")
+        await pilot.pause()
+
+    assert captured.get("suspended") is True
+    assert captured["args"] == ["git", "-C", str(tmp_path.resolve()), "diff", "main...feat/x"]
+
+
+@pytest.mark.asyncio
+async def test_diff_key_toasts_when_no_diff(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """No diff between base and branch — never suspend, just toast."""
+    monkeypatch.setattr(cpv, "resolve_diff_refs", lambda repo_root, wt: ("main", "feat/x"))
+    monkeypatch.setattr(cpv, "has_diff", lambda repo_root, base, branch: False)
+
+    called: dict[str, object] = {"run": False, "suspended": False}
+    monkeypatch.setattr(cpv.subprocess, "run", lambda *a, **k: called.__setitem__("run", True))
+
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _seed_ready_to_ship_row(app, RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH)
+        monkeypatch.setattr(app, "suspend", _recording_suspend(called))
+        await pilot.press("d")
+        await pilot.pause()
+
+    assert called["run"] is False
+    assert called["suspended"] is False
+
+
+@pytest.mark.asyncio
+async def test_diff_key_toasts_when_refs_unresolvable(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """Detached HEAD / no base branch — friendly toast, never suspend."""
+
+    def _raise(repo_root: str, wt: str) -> tuple[str, str]:
+        raise ValueError("Could not determine base branch for 'feat/x'.")
+
+    monkeypatch.setattr(cpv, "resolve_diff_refs", _raise)
+    called: dict[str, object] = {"suspended": False}
+
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _seed_ready_to_ship_row(app, RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH)
+        monkeypatch.setattr(app, "suspend", _recording_suspend(called))
+        await pilot.press("d")
+        await pilot.pause()
+
+    assert called["suspended"] is False

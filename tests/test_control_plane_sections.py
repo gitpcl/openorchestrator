@@ -87,6 +87,10 @@ class TestReadyToShipSection:
     def test_empty_queue_yields_no_rows(self) -> None:
         assert ready_to_ship_section([]) == []
 
+    def test_diff_action_between_ship_and_attach(self) -> None:
+        rows = ready_to_ship_section([("a", 1, 0)])
+        assert rows[0].actions == (RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH)
+
 
 class TestInFlightSection:
     def test_only_working(self) -> None:

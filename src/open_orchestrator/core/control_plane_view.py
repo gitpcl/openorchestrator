@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shlex
+import subprocess  # noqa: S404 — used with argv lists only, never shell=True
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -41,7 +42,10 @@ from open_orchestrator.core.control_plane_actions import (
     ActionResult,
     ControlPlaneActions,
     ControlPlaneRuntime,
+    build_diff_args,
     build_start_args,
+    has_diff,
+    resolve_diff_refs,
     start_work,
 )
 from open_orchestrator.core.control_plane_sections import build_all_sections
@@ -161,6 +165,7 @@ class ControlPlaneApp(App[None]):
         Binding("k", "focus_prev", "Prev", show=False),
         Binding("n", "new", "New", show=False),
         Binding("s", "dispatch('s')", "Ship", show=False),
+        Binding("d", "dispatch('d')", "Diff", show=False),
         Binding("a", "dispatch('a')", "Attach", show=False),
         Binding("f", "dispatch('f')", "Fix", show=False),
         Binding("m", "dispatch('m')", "Merge", show=False),
@@ -385,8 +390,39 @@ class ControlPlaneApp(App[None]):
             self._show_toast(f"'{key}' not available on '{row.name}'", variant="warn")
             return
 
+        if action is RowAction.DIFF:
+            await self._review_diff(row)
+            return
+
         result: ActionResult = await self._actions.dispatch(row, action)
         self._handle_result(action, row, result)
+
+    async def _review_diff(self, row: ControlPlaneRow) -> None:
+        """Suspend the cockpit and hand the terminal to ``git diff`` + pager.
+
+        Diff review can't go through the row-action dispatcher: handlers
+        there only see a ``ControlPlaneRuntime`` (no App reference) and pipe
+        stdio, but an interactive pager needs the real tty. So this stays a
+        view-layer special case — the ref resolution and argv building are
+        still pure functions in ``control_plane_actions``.
+        """
+        worktree = row.meta.get("worktree") or row.name
+        try:
+            base, branch = await asyncio.to_thread(resolve_diff_refs, str(self._repo_root), worktree)
+        except ValueError as err:
+            self._show_toast(str(err), variant="warn")
+            return
+        if not await asyncio.to_thread(has_diff, str(self._repo_root), base, branch):
+            self._show_toast(f"No diff: {branch} vs {base}", variant="info")
+            return
+        args = build_diff_args(str(self._repo_root), base, branch)
+        try:
+            with self.suspend():
+                # timeout=None: interactive pager, same "deliberate no timeout"
+                # contract as $EDITOR / tmux attach — the user controls duration.
+                subprocess.run(args, check=False, timeout=None)  # noqa: S603 — argv list; git owns the tty + pager
+        except Exception as err:  # noqa: BLE001 — SuspendNotSupported under headless test drivers
+            self._show_toast(f"diff unavailable: {err}", variant="warn")
 
     def _handle_result(self, action: RowAction, row: ControlPlaneRow, result: ActionResult) -> None:
         if result.handoff:

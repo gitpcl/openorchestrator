@@ -103,7 +103,7 @@ def ready_to_ship_section(
                 section=SectionKind.READY_TO_SHIP,
                 name=name,
                 summary=f"+{ahead} commits · {downstream_hint}{overlap_hint}",
-                actions=(RowAction.SHIP, RowAction.ATTACH),
+                actions=(RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH),
                 meta={
                     "worktree": name,
                     "commits_ahead": str(ahead),

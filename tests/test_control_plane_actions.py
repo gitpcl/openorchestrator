@@ -13,6 +13,8 @@ from open_orchestrator.core.control_plane_actions import (
     ControlPlaneActions,
     ControlPlaneRuntime,
 )
+from open_orchestrator.core.merge import MergeError
+from open_orchestrator.core.worktree import WorktreeNotFoundError
 from open_orchestrator.models.control_plane import ControlPlaneRow, RowAction, SectionKind
 
 
@@ -151,3 +153,77 @@ async def test_start_work_single_invokes_owt_new(monkeypatch: pytest.MonkeyPatch
     result = await cpa.start_work("add auth flow", "single", "/tmp")
     assert result.ok
     assert captured["cmd"][:4] == ["owt", "new", "add auth flow", "--yes"]
+
+
+# ── diff review helpers ─────────────────────────────────────────────
+
+
+class _FakeWorktree:
+    def __init__(self, branch: str) -> None:
+        self.branch = branch
+
+
+class _FakeWtManager:
+    def __init__(self, worktrees: dict[str, _FakeWorktree]) -> None:
+        self._worktrees = worktrees
+
+    def get(self, name: str) -> _FakeWorktree:
+        if name not in self._worktrees:
+            raise WorktreeNotFoundError(name)
+        return self._worktrees[name]
+
+
+class _FakeMergeManager:
+    def __init__(self, worktrees: dict[str, _FakeWorktree], base: str = "main") -> None:
+        self.wt_manager = _FakeWtManager(worktrees)
+        self._base = base
+
+    def get_base_branch(self, worktree_branch: str) -> str:
+        return self._base
+
+
+def test_resolve_diff_refs_worktree_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeMergeManager({"wt-auth": _FakeWorktree("feat/auth")})
+    monkeypatch.setattr(cpa, "MergeManager", lambda repo_path=None: fake)
+    base, branch = cpa.resolve_diff_refs("/tmp/repo", "wt-auth")
+    assert (base, branch) == ("main", "feat/auth")
+
+
+def test_resolve_diff_refs_branch_mode_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _FakeMergeManager({})
+    monkeypatch.setattr(cpa, "MergeManager", lambda repo_path=None: fake)
+    base, branch = cpa.resolve_diff_refs("/tmp/repo", "feat/orphan")
+    assert (base, branch) == ("main", "feat/orphan")
+
+
+def test_resolve_diff_refs_no_base_raises_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _RaisingMergeManager(_FakeMergeManager):
+        def get_base_branch(self, worktree_branch: str) -> str:
+            raise MergeError("no base branch")
+
+    fake = _RaisingMergeManager({"wt-auth": _FakeWorktree("feat/auth")})
+    monkeypatch.setattr(cpa, "MergeManager", lambda repo_path=None: fake)
+    with pytest.raises(ValueError, match="no base branch"):
+        cpa.resolve_diff_refs("/tmp/repo", "wt-auth")
+
+
+def test_build_diff_args_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cpa, "resolve_binary", lambda name: f"/usr/bin/{name}")
+    args = cpa.build_diff_args("/tmp/repo", "main", "feat/auth")
+    assert args == ["/usr/bin/git", "-C", "/tmp/repo", "diff", "main...feat/auth"]
+
+
+def test_has_diff_true_when_git_diff_quiet_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Proc:
+        returncode = 1
+
+    monkeypatch.setattr(cpa.subprocess, "run", lambda *a, **k: _Proc())
+    assert cpa.has_diff("/tmp/repo", "main", "feat/auth") is True
+
+
+def test_has_diff_false_when_git_diff_quiet_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Proc:
+        returncode = 0
+
+    monkeypatch.setattr(cpa.subprocess, "run", lambda *a, **k: _Proc())
+    assert cpa.has_diff("/tmp/repo", "main", "feat/auth") is False

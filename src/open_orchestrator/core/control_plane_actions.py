@@ -17,7 +17,12 @@ import shlex
 import subprocess  # noqa: S404 — used with argv lists only, never shell=True
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 
+from open_orchestrator.core._path import resolve_binary
+from open_orchestrator.core._subprocess import GIT_TIMEOUT
+from open_orchestrator.core.merge import MergeError, MergeManager
+from open_orchestrator.core.worktree import WorktreeNotFoundError
 from open_orchestrator.models.control_plane import ControlPlaneRow, RowAction, SectionKind
 
 logger = logging.getLogger(__name__)
@@ -137,6 +142,45 @@ async def start_work(task: str, mode: str, repo_root: str) -> ActionResult:
     if args is None:
         return ActionResult(ok=False, message=f"cannot start mode '{mode}'")
     return await _run_owt(args, repo_root, timeout=120.0)
+
+
+# ── diff review (suspend-to-pager; not a row-dispatch entry — see view) ──
+
+
+def resolve_diff_refs(repo_root: str, worktree: str) -> tuple[str, str]:
+    """Resolve ``(base, branch)`` refs for a diff review.
+
+    ``worktree`` is looked up via ``MergeManager``; if it isn't a known
+    worktree, it's treated as a bare branch name (branch-mode session,
+    mirrors ``_detect_session_type`` in ``merge_cmds``). Raises
+    ``ValueError`` with a friendly message when no base branch can be
+    determined (detached HEAD, no main/master/develop, no origin/HEAD).
+    """
+    merge_manager = MergeManager(repo_path=Path(repo_root))
+    try:
+        branch = merge_manager.wt_manager.get(worktree).branch
+    except WorktreeNotFoundError:
+        branch = worktree
+    try:
+        base = merge_manager.get_base_branch(branch)
+    except MergeError as err:
+        raise ValueError(str(err)) from err
+    return base, branch
+
+
+def build_diff_args(repo_root: str, base: str, branch: str) -> list[str]:
+    """Build the ``git diff`` argv for a PR-style (three-dot) diff."""
+    return [resolve_binary("git"), "-C", repo_root, "diff", f"{base}...{branch}"]
+
+
+def has_diff(repo_root: str, base: str, branch: str) -> bool:
+    """Whether ``base...branch`` has any changes, without materializing them."""
+    proc = subprocess.run(  # noqa: S603 — argv list, no shell
+        [resolve_binary("git"), "-C", repo_root, "diff", "--quiet", f"{base}...{branch}"],
+        check=False,
+        timeout=GIT_TIMEOUT,
+    )
+    return proc.returncode != 0
 
 
 _DEFAULT_TABLE: dict[tuple[SectionKind, RowAction], ActionCallable] = {
