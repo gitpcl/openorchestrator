@@ -687,6 +687,7 @@ class TestNewWorktree:
             ai_tool="claude",
             plan_mode=True,
             base_branch="develop",
+            auto_commands=[],
         )
         monkeypatch.setattr(
             "open_orchestrator.config.get_builtin_templates",

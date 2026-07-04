@@ -19,6 +19,12 @@ from open_orchestrator.core.pane_actions import (
 )
 from open_orchestrator.models.status import AIActivityStatus
 
+
+def _fake_config() -> SimpleNamespace:
+    """Duck-typed config stand-in matching the shape _setup_pane_environment reads."""
+    return SimpleNamespace(environment=SimpleNamespace(auto_install_deps=False, copy_env_file=False), actions=[])
+
+
 # ---------------------------------------------------------------------------
 # PaneTransaction
 # ---------------------------------------------------------------------------
@@ -138,7 +144,7 @@ class TestCreatePane:
         mock_tmux_cls: MagicMock,
     ) -> tuple[MagicMock, MagicMock]:
         """Configure standard mock returns. Returns (wt_manager, tmux_manager)."""
-        mock_load_config.return_value = SimpleNamespace(environment=SimpleNamespace(auto_install_deps=False, copy_env_file=False))
+        mock_load_config.return_value = _fake_config()
         mock_project_cls.return_value.detect.return_value = None
 
         worktree = SimpleNamespace(
@@ -215,7 +221,7 @@ class TestCreatePane:
         _mock_hooks: MagicMock,
     ) -> None:
         """Duplicate worktree name raises PaneActionError."""
-        mock_load_config.return_value = SimpleNamespace(environment=SimpleNamespace(auto_install_deps=False, copy_env_file=False))
+        mock_load_config.return_value = _fake_config()
         existing = SimpleNamespace(name="auth-jwt", path=Path("/tmp/auth-jwt"), branch="feat/auth-jwt")
         mock_wt_cls.return_value.list_all.return_value = [existing]
 
@@ -240,7 +246,7 @@ class TestCreatePane:
         """Tmux session failure triggers transaction rollback."""
         from open_orchestrator.core.tmux_manager import TmuxError
 
-        mock_load_config.return_value = SimpleNamespace(environment=SimpleNamespace(auto_install_deps=False, copy_env_file=False))
+        mock_load_config.return_value = _fake_config()
         mock_project_cls.return_value.detect.return_value = None
         worktree = SimpleNamespace(name="auth-jwt", path=Path("/tmp/auth-jwt"), branch="feat/auth-jwt")
         mock_wt_cls.return_value.list_all.return_value = []
@@ -258,6 +264,47 @@ class TestCreatePane:
             )
 
         mock_txn.rollback.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# _setup_pane_environment
+# ---------------------------------------------------------------------------
+
+
+class TestSetupPaneEnvironment:
+    """Test the on_create quick-actions hook wired into pane environment setup."""
+
+    def test_runs_startup_actions_with_extra_commands(self, tmp_path: Path) -> None:
+        from open_orchestrator.core.pane_actions import _setup_pane_environment
+
+        config = _fake_config()
+
+        with (
+            patch("open_orchestrator.core.pane_actions.ProjectDetector") as mock_detector,
+            patch("open_orchestrator.core.pane_actions.run_startup_actions") as mock_run_startup,
+        ):
+            mock_detector.return_value.detect.return_value = None
+            mock_run_startup.return_value = []
+            _setup_pane_environment(str(tmp_path), str(tmp_path), config, extra_commands=("npm install",))
+
+        mock_run_startup.assert_called_once_with(config, str(tmp_path), ("npm install",))
+
+    def test_startup_action_warnings_are_logged_not_raised(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+        from open_orchestrator.core.pane_actions import _setup_pane_environment
+
+        config = _fake_config()
+
+        with (
+            patch("open_orchestrator.core.pane_actions.ProjectDetector") as mock_detector,
+            patch("open_orchestrator.core.pane_actions.run_startup_actions") as mock_run_startup,
+            caplog.at_level("WARNING"),
+        ):
+            mock_detector.return_value.detect.return_value = None
+            mock_run_startup.return_value = ["Action 'deps' exited 1: boom"]
+            # Should not raise despite the reported failure.
+            _setup_pane_environment(str(tmp_path), str(tmp_path), config)
+
+        assert "Action 'deps' exited 1: boom" in caplog.text
 
 
 # ---------------------------------------------------------------------------

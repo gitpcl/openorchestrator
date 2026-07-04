@@ -11,6 +11,7 @@ from open_orchestrator.commands import (
     doctor,
     maintenance,
     merge_cmds,
+    run_cmd,
     worktree,
 )
 
@@ -104,3 +105,4 @@ maintenance.register(main)
 config_cmd.register(main)
 db_cmd.register(main)
 doctor.register(main)
+run_cmd.register(main)

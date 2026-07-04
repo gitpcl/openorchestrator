@@ -14,7 +14,7 @@ from enum import Enum
 from pathlib import Path
 
 import toml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from open_orchestrator.models.backend import BackendConfig
 
@@ -144,6 +144,20 @@ class SyncConfig(BaseModel):
     prune_remote: bool = Field(default=True, description="Prune remote tracking branches on fetch")
 
 
+class ActionConfig(BaseModel):
+    """A named, project-scoped shell command (``owt run <name>``).
+
+    Commands are parsed with ``shlex`` — no shell, so pipes/redirects/env
+    expansion are inert. Wrap in ``sh -c '...'`` for those.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(..., description="Action name, used as `owt run <name>`")
+    command: str = Field(..., description="Command line (parsed with shlex; no shell)")
+    on_create: bool = Field(default=False, description="Run automatically after worktree creation")
+
+
 class Config(BaseModel):
     """Main configuration model for open-orchestrator."""
 
@@ -164,6 +178,16 @@ class Config(BaseModel):
         default="auto",
         description="UI theme: auto, dark, light, dark-ansi, light-ansi",
     )
+    actions: list[ActionConfig] = Field(default_factory=list, description="Named project-scoped quick actions")
+
+    @model_validator(mode="after")
+    def _check_unique_action_names(self) -> "Config":
+        seen: set[str] = set()
+        for action in self.actions:
+            if action.name in seen:
+                raise ValueError(f"Duplicate action name '{action.name}' in [[actions]]")
+            seen.add(action.name)
+        return self
 
     def get_template(self, name: str) -> WorktreeTemplate | None:
         """Get a template by name, checking custom then built-in."""

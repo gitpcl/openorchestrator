@@ -8,11 +8,13 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from open_orchestrator.core.environment import EnvironmentSetup, EnvironmentSetupError
 from open_orchestrator.core.project_detector import ProjectDetector
+from open_orchestrator.core.quick_actions import run_startup_actions
 from open_orchestrator.core.status import (
     StatusConfig,
     StatusTracker,
@@ -169,7 +171,12 @@ def read_popup_result(popup_file: str, cleanup: bool = True) -> dict[str, object
     return data
 
 
-def _setup_pane_environment(worktree_path: str, repo_path: str, config: object) -> None:
+def _setup_pane_environment(
+    worktree_path: str,
+    repo_path: str,
+    config: object,
+    extra_commands: Sequence[str] = (),
+) -> None:
     """Set up environment and inject project context for a new pane."""
     project_config = None
     try:
@@ -191,6 +198,9 @@ def _setup_pane_environment(worktree_path: str, repo_path: str, config: object) 
             inject_project_context(worktree_path, project_config)
         except Exception as e:
             logger.debug("Project context injection skipped: %s", e)
+
+    for warning in run_startup_actions(config, worktree_path, extra_commands):  # type: ignore[arg-type]
+        logger.warning("Quick action warning: %s", warning)
 
 
 def _init_pane_tracking(

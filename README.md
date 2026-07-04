@@ -27,6 +27,8 @@ Each `owt new` auto-generates a branch name, creates the worktree, installs depe
 - **Native workflow launch** — `owt new "task" --workflow` starts a plan-first native Claude Code workflow in a managed worktree and tracks it on the board alongside everything else. owt supervises native; it doesn't replace it.
 - **Pluggable multiplexer backends** — tmux by default, **[herdr](https://herdr.dev)** opt-in via `--herdr` or `[backend] mode = "herdr" | "auto"` (see [docs/multiplexer-backends.md](docs/multiplexer-backends.md))
 - **Two-phase merge + queue** — `owt merge` catches conflicts early with file-overlap warnings and supports `--rebase`, `--strategy ours|theirs`, `--leave-conflicts`; `owt queue` shows optimal merge order; `owt queue --ship` ships completed work in order.
+- **PR-based shipping** — `owt ship <name> --pr` pushes the branch and opens a GitHub PR via `gh` instead of merging locally; worktree, session, and status stay intact.
+- **Quick Actions** — define named project commands in `[[actions]]`; run them on demand with `owt run <name>`, or automatically after every `owt new` with `on_create = true` (see [docs/configuration.md#quick-actions](docs/configuration.md#quick-actions)).
 - **Agent Broadcast** — `owt send --all "Run tests"` fans out instructions to all active agents; `owt send --working` targets only the busy ones.
 - **Multi-palette Theming** — auto-detects terminal background; four palettes (`dark`, `light`, `dark-ansi`, `light-ansi`); `--theme` flag overrides
 - **Headless Mode** — `owt new "task" --headless` for CI/CD; `owt wait` polls until an agent finishes

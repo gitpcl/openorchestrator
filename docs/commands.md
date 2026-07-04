@@ -48,6 +48,7 @@ The full verb list below is the same set of actions exposed for **scripting and 
 | `owt cleanup [--force]` | | Remove stale worktrees |
 | `owt config validate` | | Validate configuration file |
 | `owt config show` | | Display effective config as TOML |
+| `owt run <name> [worktree]` | | Run a named `[[actions]]` quick action (inherited stdio, exit code propagates) |
 | `owt db purge [--days N]` | | Delete messages older than N days (default 30) |
 | `owt db vacuum` | | Optimize and compact the database |
 | `owt db health [--check]` | | Database health diagnostics with CI thresholds |
@@ -207,3 +208,12 @@ Headless mode requires Claude (Droid and OpenCode lack non-interactive mode and 
 owt send auth-jwt "Now add refresh token support"
 owt send api-refactor "Focus on the /users endpoint first"
 ```
+
+### Quick actions
+```bash
+owt run dev                 # Run the "dev" action from [[actions]] in the current directory
+owt run test auth-jwt       # Run the "test" action inside a specific worktree
+# -> Inherits stdio (dev servers/watchers stream live); exit code propagates
+# -> Actions with on_create = true also run automatically after `owt new`
+```
+See [configuration.md#quick-actions](configuration.md#quick-actions) for the `[[actions]]` schema.

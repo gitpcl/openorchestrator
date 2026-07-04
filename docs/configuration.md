@@ -30,7 +30,39 @@ copy_env_file = true
 mode = "tmux"                  # tmux | herdr | auto — picks the multiplexer backend
 herdr_session = "default"      # named herdr session (selects which socket)
 # herdr_socket = "/custom/path/to/herdr.sock"   # override socket location
+
+[[actions]]
+name = "dev"
+command = "npm run dev"
+
+[[actions]]
+name = "deps"
+command = "npm install"
+on_create = true
 ```
+
+## Quick Actions
+
+Named, project-scoped shell commands — run them on demand with `owt run <name> [worktree]`, or automatically after every `owt new` with `on_create = true`.
+
+```toml
+[[actions]]
+name = "dev"              # owt run dev
+command = "npm run dev"
+
+[[actions]]
+name = "deps"
+command = "npm install"
+on_create = true          # runs automatically after worktree creation
+```
+
+| Key | Default | Purpose |
+|-----|---------|---------|
+| `name` | _required_ | Action name, used as `owt run <name>` |
+| `command` | _required_ | Command line, parsed with `shlex` — no shell, so pipes/redirects/env expansion are inert. Wrap in `sh -c '...'` for those |
+| `on_create` | `false` | Run automatically after worktree creation, alongside dependency install |
+
+`owt run <name>` inherits stdio, so dev servers and watchers stream live output; the action's exit code becomes owt's exit code. Without a worktree argument it runs in the current directory; with one, it runs in that worktree's path. `on_create` actions are best-effort — a failing action logs a warning but never blocks worktree creation, matching dependency install's behavior.
 
 ## Environment Variables
 

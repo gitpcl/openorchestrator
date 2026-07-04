@@ -173,6 +173,26 @@ class TestInteractiveLaunch:
         tmux.wait_for_ai_ready.assert_not_called()
         tmux.paste_to_pane.assert_not_called()
 
+    def test_auto_commands_threaded_to_environment_setup(self, tmp_path: Path) -> None:
+        """A template's auto_commands must reach _setup_pane_environment as extra_commands."""
+        launcher, _, _, _ = _make_launcher(tmp_path)
+        with (
+            patch("open_orchestrator.core.agent_launcher.get_registry") as reg,
+            patch("open_orchestrator.core.agent_launcher._setup_pane_environment") as mock_setup_env,
+            patch("open_orchestrator.core.agent_launcher._init_pane_tracking"),
+        ):
+            reg.return_value.get.return_value = _FakeTool()
+            launcher.launch(
+                LaunchRequest(
+                    branch="feat/wt",
+                    base_branch="main",
+                    ai_tool="claude",
+                    mode=LaunchMode.INTERACTIVE,
+                    auto_commands=("npm install",),
+                )
+            )
+        mock_setup_env.assert_called_once_with(str(tmp_path), str(tmp_path), launcher._config, ("npm install",))
+
     def test_interactive_with_prompt_delivers_via_paste(self, tmp_path: Path) -> None:
         launcher, _, tmux, _ = _make_launcher(tmp_path)
         with (

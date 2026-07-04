@@ -39,6 +39,7 @@ Engine features that competed with the AI platform itself (AI planning/DAG, orch
 | `owt cleanup [--force]` | | Remove stale worktrees (dry-run by default) |
 | `owt config validate` | | Validate configuration file |
 | `owt config show` | | Display effective config as TOML |
+| `owt run <name> [worktree]` | | Run a named `[[actions]]` quick action (inherited stdio, exit code propagates) |
 | `owt db purge [--days N]` | | Delete messages older than N days (default 30) |
 | `owt db vacuum` | | Optimize and compact the database |
 | `owt db health [--check]` | | Database health diagnostics with CI thresholds |

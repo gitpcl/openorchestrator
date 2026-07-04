@@ -85,6 +85,7 @@ class LaunchRequest:
     plan_mode: bool = False
     session_type: SessionType = SessionType.WORKTREE
     backend_kind: BackendKind = BackendKind.TMUX
+    auto_commands: tuple[str, ...] = ()
 
 
 @dataclass
@@ -151,7 +152,7 @@ class AgentLauncher:
             txn.worktree_name = session_name
             txn.session_type = request.session_type.value
 
-            self._setup_environment(session_path, warnings)
+            self._setup_environment(session_path, warnings, request.auto_commands)
 
             if request.mode == LaunchMode.HEADLESS:
                 tracker = self._init_tracking_headless(session_name, session_path, branch, request, txn, warnings)
@@ -289,12 +290,12 @@ class AgentLauncher:
         txn.worktree_name = candidate_name
         return (candidate_name, self._repo_path, candidate_name)
 
-    def _setup_environment(self, worktree_path: str, warnings: list[str]) -> None:
+    def _setup_environment(self, worktree_path: str, warnings: list[str], extra_commands: tuple[str, ...] = ()) -> None:
         from open_orchestrator.config import load_config
 
         cfg = self._config or load_config()
         try:
-            _setup_pane_environment(worktree_path, self._repo_path, cfg)
+            _setup_pane_environment(worktree_path, self._repo_path, cfg, extra_commands)
         except Exception as e:  # noqa: BLE001
             warnings.append(f"Environment setup warning: {e}")
 

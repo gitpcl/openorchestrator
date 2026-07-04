@@ -65,14 +65,24 @@ def show_config(config_path: str | None) -> None:
         raise SystemExit(1)
 
     data = config.model_dump(mode="json")
-    # Render each top-level section with proper [section] headers
+    # Render each top-level section with proper [section] / [[section]] headers
     for section, values in data.items():
         if isinstance(values, dict):
             if not values:
                 continue
             console.print(f"[bold]\\[{section}][/bold]")
-            console.print(toml.dumps(values).rstrip())
+            # markup=False: dumped TOML can itself contain `[...]` (nested
+            # tables, e.g. per-template sections) that Rich would otherwise
+            # try to parse as style tags and silently swallow.
+            console.print(toml.dumps(values).rstrip(), markup=False)
             console.print()
+        elif isinstance(values, list) and values and all(isinstance(v, dict) for v in values):
+            # Same markup=False reasoning — array-of-tables headers like
+            # `[[actions]]` are literal TOML, not Rich style tags.
+            console.print(toml.dumps({section: values}).rstrip(), markup=False)
+            console.print()
+        elif isinstance(values, list) and not values:
+            continue
         else:
             console.print(f"{section} = {toml.dumps({'_': values}).split('= ', 1)[1].strip()}")
 

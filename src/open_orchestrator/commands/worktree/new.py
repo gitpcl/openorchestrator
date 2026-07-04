@@ -123,12 +123,13 @@ def new_worktree(
         if not click.confirm("\nProceed?", default=True):
             branch = click.prompt("Enter branch name", default=branch)
 
-    # Resolve template
+    # Resolve template — cfg.get_template checks custom [templates.x] entries
+    # before falling back to the built-ins, so custom templates' auto_commands
+    # run through the same on_create hook as the built-ins.
     tmpl_instructions: str | None = None
+    tmpl_auto_commands: tuple[str, ...] = ()
     if template_name:
-        from open_orchestrator.config import get_builtin_templates
-
-        tmpl = get_builtin_templates().get(template_name)
+        tmpl = cfg.get_template(template_name)
         if tmpl:
             tmpl_instructions = tmpl.ai_instructions
             if tmpl.ai_tool:
@@ -137,6 +138,7 @@ def new_worktree(
                 plan_mode = True
             if base_branch is None and tmpl.base_branch:
                 base_branch = tmpl.base_branch
+            tmpl_auto_commands = tuple(tmpl.auto_commands)
 
     ai_tool_name = _pkg._resolve_ai_tool(ai_tool)
     tool = _pkg.get_registry().get(ai_tool_name)
@@ -189,6 +191,7 @@ def new_worktree(
         plan_mode=plan_mode,
         session_type=SessionType.BRANCH if branch_mode else SessionType.WORKTREE,
         backend_kind=BackendKind(resolved_kind.value),
+        auto_commands=tmpl_auto_commands,
     )
 
     try:
