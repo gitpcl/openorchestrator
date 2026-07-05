@@ -235,6 +235,7 @@ class ControlPlaneApp(App[None]):
         Binding("a", "dispatch('a')", "Attach", show=False),
         Binding("f", "dispatch('f')", "Fix", show=False),
         Binding("m", "dispatch('m')", "Merge", show=False),
+        Binding("x", "dispatch('x')", "Delete", show=False),
         Binding("q", "quit", "Quit", show=False),
     ]
 
@@ -251,7 +252,9 @@ class ControlPlaneApp(App[None]):
         self._sections: dict[SectionKind, list[ControlPlaneRow]] = {k: [] for k in SECTION_ORDER}
         self._section_widgets: dict[SectionKind, SectionWidget] = {}
         self._focus = _Focus()
-        self._actions: ControlPlaneActions = ControlPlaneActions(ControlPlaneRuntime(repo_root=str(self._repo_root)))
+        self._actions: ControlPlaneActions = ControlPlaneActions(
+            ControlPlaneRuntime(repo_root=str(self._repo_root), backend_attach=self._attach_via_suspend)
+        )
         # Transient state for the multi-step "start work" (n) flow.
         self._new_task: str = ""
         self._new_mode: str = ""
@@ -383,7 +386,12 @@ class ControlPlaneApp(App[None]):
         else:
             current = self._current_row()
             if current is None:
-                self._focus = _Focus()
+                # _Focus() defaults to section=0 — if NEEDS_YOU (or READY_TO_SHIP)
+                # is empty while a later section has rows, that reset is still
+                # invalid and _current_row() would keep returning None forever.
+                # _set_focus_from_global(0) walks section row-counts to land on
+                # the first row that actually exists, wherever it is.
+                self._set_focus_from_global(0)
 
         # Re-resolve which (section_index, row_index) corresponds to focus
         focused_idx = self._focused_global_index(all_rows)
@@ -499,9 +507,28 @@ class ControlPlaneApp(App[None]):
         if action is RowAction.DIFF:
             await self._review_diff(row)
             return
+        if action is RowAction.DELETE:
+            self._confirm_delete(row)
+            return
 
         result: ActionResult = await self._actions.dispatch(row, action)
         self._handle_result(action, row, result)
+
+    def _confirm_delete(self, row: ControlPlaneRow) -> None:
+        """Delete is destructive — confirm before dispatching, same multi-step
+        push_screen(...) -> callback -> run_worker(...) shape as the ``n`` flow."""
+        worktree = row.meta.get("worktree") or row.name
+        message = f"Delete worktree '{worktree}'?\n\nRemoves the worktree, its branch, and any uncommitted changes."
+        self.push_screen(ConfirmModal(message), lambda yes: self._on_delete_confirm(row, yes))
+
+    def _on_delete_confirm(self, row: ControlPlaneRow, yes: bool | None) -> None:
+        if not yes:
+            return
+        self.run_worker(self._do_delete(row))
+
+    async def _do_delete(self, row: ControlPlaneRow) -> None:
+        result = await self._actions.dispatch(row, RowAction.DELETE)
+        self._handle_result(RowAction.DELETE, row, result)
 
     async def _review_diff(self, row: ControlPlaneRow) -> None:
         """Suspend the cockpit and hand the terminal to ``git diff`` + pager.
@@ -530,13 +557,32 @@ class ControlPlaneApp(App[None]):
         except Exception as err:  # noqa: BLE001 — SuspendNotSupported under headless test drivers
             self._show_toast(f"diff unavailable: {err}", variant="warn")
 
+    async def _attach_via_suspend(self, worktree: str) -> ActionResult:
+        """Suspend the cockpit and hand the terminal to ``owt attach``.
+
+        Wired in as ``ControlPlaneRuntime.backend_attach`` — ``action_attach``
+        in control_plane_actions.py already prefers this callable over its own
+        piped-subprocess fallback. Attach needs the real tty (tmux/herdr's
+        attach step fails outright without one, the same problem diff review
+        solves with ``suspend()``), which a runtime handler with no App
+        reference can't provide on its own.
+        """
+        try:
+            with self.suspend():
+                subprocess.run(  # noqa: S603 — argv list; tmux/herdr owns the tty
+                    ["owt", "attach", worktree], cwd=str(self._repo_root), check=False, timeout=None
+                )
+        except Exception as err:  # noqa: BLE001 — SuspendNotSupported under headless test drivers
+            return ActionResult(ok=False, message=f"attach unavailable: {err}")
+        return ActionResult(ok=True, message=f"detached from {worktree}")
+
     def _handle_result(self, action: RowAction, row: ControlPlaneRow, result: ActionResult) -> None:
         if result.handoff:
             self.exit()
             return
         variant = "info" if result.ok else "warn"
         self._show_toast(result.message, variant=variant)
-        if result.ok and action in (RowAction.SHIP, RowAction.MERGE):
+        if result.ok and action in (RowAction.SHIP, RowAction.MERGE, RowAction.ATTACH, RowAction.DELETE):
             self.call_after_refresh(self._tick)
 
     # ── start work (n) ────────────────────────────────────────────────

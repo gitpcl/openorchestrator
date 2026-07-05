@@ -7,6 +7,7 @@ import contextlib
 import pytest
 
 from open_orchestrator.core import control_plane_view as cpv
+from open_orchestrator.core.control_plane_actions import ActionResult
 from open_orchestrator.core.control_plane_view import (
     SECTION_ORDER,
     ControlPlaneApp,
@@ -80,6 +81,36 @@ async def test_empty_section_gets_empty_class(tmp_path) -> None:  # noqa: ANN001
         # With no worktrees, all sections are empty
         for w in widgets.values():
             assert "empty" in w.classes or len(w.rows) == 0
+
+
+@pytest.mark.asyncio
+async def test_focus_resolves_past_leading_empty_sections(tmp_path) -> None:  # noqa: ANN001
+    """Regression: when NEEDS_YOU/READY_TO_SHIP are empty and only IN_FLIGHT
+    has rows, _focus previously reset to _Focus() (section=0 == NEEDS_YOU),
+    which is still empty — _current_row() kept returning None forever even
+    though the UI visually highlighted the first IN_FLIGHT row. Every row
+    action (attach, delete, ...) silently no-op'd as a result.
+    """
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._sections[SectionKind.IN_FLIGHT] = [
+            ControlPlaneRow(
+                id="inflight:x",
+                section=SectionKind.IN_FLIGHT,
+                name="wt",
+                summary="working",
+                actions=(RowAction.ATTACH, RowAction.DELETE),
+                meta={"worktree": "wt"},
+            )
+        ]
+        app._render_sections()
+        await pilot.pause()
+
+        row = app._current_row()
+        assert row is not None
+        assert row.name == "wt"
+        assert app._focus.section == SECTION_ORDER.index(SectionKind.IN_FLIGHT)
 
 
 @pytest.mark.asyncio
@@ -451,6 +482,123 @@ async def test_diff_key_toasts_when_refs_unresolvable(tmp_path, monkeypatch) -> 
         await pilot.pause()
 
     assert called["suspended"] is False
+
+
+# ---------------------------------------------------------------------------
+# Attach: must suspend + inherit stdio (tmux/herdr need a real tty)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_attach_key_suspends_and_runs_owt_attach(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """Regression: attach previously ran through the piped async dispatch path,
+    so tmux/herdr's attach step had no controlling tty and failed outright —
+    pressing 'a' appeared to do nothing. It must suspend the cockpit and hand
+    the child process the real tty, same shape as diff review.
+    """
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _seed_ready_to_ship_row(app, RowAction.ATTACH, worktree="wt-attach")
+
+        captured: dict[str, object] = {}
+        monkeypatch.setattr(app, "suspend", _recording_suspend(captured))
+        monkeypatch.setattr(cpv.subprocess, "run", lambda args, **kw: captured.__setitem__("args", args))
+
+        await pilot.press("a")
+        await pilot.pause()
+
+    assert captured.get("suspended") is True
+    assert captured["args"] == ["owt", "attach", "wt-attach"]
+
+
+@pytest.mark.asyncio
+async def test_attach_toasts_when_suspend_unsupported(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _seed_ready_to_ship_row(app, RowAction.ATTACH, worktree="wt-attach")
+
+        def _raise_suspend():
+            raise RuntimeError("suspend not supported")
+
+        monkeypatch.setattr(app, "suspend", _raise_suspend)
+        await pilot.press("a")
+        await pilot.pause()
+
+        toast = app.query_one("#toast", cpv.Static)
+        assert "attach unavailable" in str(toast.render())
+
+
+# ---------------------------------------------------------------------------
+# Delete: destructive — must confirm before dispatching
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_delete_key_does_not_dispatch_before_confirm(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _seed_ready_to_ship_row(app, RowAction.SHIP, RowAction.DELETE)
+
+        dispatched: list[RowAction] = []
+
+        async def fake_dispatch(row, action):  # noqa: ANN001
+            dispatched.append(action)
+            return ActionResult(ok=True, message="deleted")
+
+        monkeypatch.setattr(app._actions, "dispatch", fake_dispatch)
+
+        await pilot.press("x")
+        await pilot.pause()
+        assert dispatched == []  # modal is up, nothing dispatched yet
+
+
+@pytest.mark.asyncio
+async def test_delete_key_declined_does_not_dispatch(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _seed_ready_to_ship_row(app, RowAction.SHIP, RowAction.DELETE)
+
+        dispatched: list[RowAction] = []
+
+        async def fake_dispatch(row, action):  # noqa: ANN001
+            dispatched.append(action)
+            return ActionResult(ok=True, message="deleted")
+
+        monkeypatch.setattr(app._actions, "dispatch", fake_dispatch)
+
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.press("n")
+        await pilot.pause()
+
+        assert dispatched == []
+
+
+@pytest.mark.asyncio
+async def test_delete_key_confirmed_dispatches_delete(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        _seed_ready_to_ship_row(app, RowAction.SHIP, RowAction.DELETE)
+
+        dispatched: list[RowAction] = []
+
+        async def fake_dispatch(row, action):  # noqa: ANN001
+            dispatched.append(action)
+            return ActionResult(ok=True, message="deleted")
+
+        monkeypatch.setattr(app._actions, "dispatch", fake_dispatch)
+
+        await pilot.press("x")
+        await pilot.pause()
+        await pilot.press("y")
+        await pilot.pause()
+
+        assert dispatched == [RowAction.DELETE]
 
 
 # ---------------------------------------------------------------------------

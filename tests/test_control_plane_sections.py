@@ -93,7 +93,7 @@ class TestReadyToShipSection:
 
     def test_diff_action_between_ship_and_attach(self) -> None:
         rows = ready_to_ship_section([("a", 1, 0)])
-        assert rows[0].actions == (RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH)
+        assert rows[0].actions == (RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH, RowAction.DELETE)
 
     def test_meta_enriched_when_status_matches(self) -> None:
         s = _status("a", ai_tool="droid", activity_status=AIActivityStatus.IDLE, branch="feat/a")

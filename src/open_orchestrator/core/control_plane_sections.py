@@ -51,7 +51,7 @@ def needs_you_section(
                 section=SectionKind.NEEDS_YOU,
                 name=name,
                 summary="merge conflict — needs manual resolution",
-                actions=(RowAction.FIX, RowAction.ATTACH),
+                actions=(RowAction.FIX, RowAction.ATTACH, RowAction.DELETE),
                 meta={"worktree": name, "reason": "conflict", "status": "conflict"},
             )
         )
@@ -69,7 +69,7 @@ def needs_you_section(
                 section=SectionKind.NEEDS_YOU,
                 name=s.worktree_name,
                 summary=f"{s.activity_status.value} — {summary}",
-                actions=(RowAction.ATTACH,),
+                actions=(RowAction.ATTACH, RowAction.DELETE),
                 meta={
                     "worktree": s.worktree_name,
                     "reason": s.activity_status.value,
@@ -127,7 +127,7 @@ def ready_to_ship_section(
                 section=SectionKind.READY_TO_SHIP,
                 name=name,
                 summary=f"+{ahead} commits · {downstream_hint}{overlap_hint}",
-                actions=(RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH),
+                actions=(RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH, RowAction.DELETE),
                 meta=meta,
             )
         )
@@ -163,7 +163,7 @@ def in_flight_section(
                 section=SectionKind.IN_FLIGHT,
                 name=s.worktree_name,
                 summary=task,
-                actions=(RowAction.ATTACH,),
+                actions=(RowAction.ATTACH, RowAction.DELETE),
                 meta={
                     "worktree": s.worktree_name,
                     "branch": s.branch,

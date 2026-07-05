@@ -98,6 +98,13 @@ async def action_attach(row: ControlPlaneRow, runtime: ControlPlaneRuntime) -> A
     return await _run_owt(["attach", worktree], runtime.repo_root)
 
 
+async def action_delete(row: ControlPlaneRow, runtime: ControlPlaneRuntime) -> ActionResult:
+    """Delete the worktree. The view must confirm before dispatching this —
+    ``--yes`` skips ``owt delete``'s own confirmation prompt."""
+    worktree = row.meta.get("worktree") or row.name
+    return await _run_owt(["delete", worktree, "--yes"], runtime.repo_root)
+
+
 async def action_fix(row: ControlPlaneRow, runtime: ControlPlaneRuntime) -> ActionResult:
     """Open the conflicted files (or the worktree path) in ``$EDITOR``."""
     if not runtime.editor:
@@ -186,10 +193,13 @@ def has_diff(repo_root: str, base: str, branch: str) -> bool:
 _DEFAULT_TABLE: dict[tuple[SectionKind, RowAction], ActionCallable] = {
     (SectionKind.NEEDS_YOU, RowAction.FIX): action_fix,
     (SectionKind.NEEDS_YOU, RowAction.ATTACH): action_attach,
+    (SectionKind.NEEDS_YOU, RowAction.DELETE): action_delete,
     (SectionKind.READY_TO_SHIP, RowAction.SHIP): action_ship,
     (SectionKind.READY_TO_SHIP, RowAction.MERGE): action_merge,
     (SectionKind.READY_TO_SHIP, RowAction.ATTACH): action_attach,
+    (SectionKind.READY_TO_SHIP, RowAction.DELETE): action_delete,
     (SectionKind.IN_FLIGHT, RowAction.ATTACH): action_attach,
+    (SectionKind.IN_FLIGHT, RowAction.DELETE): action_delete,
 }
 
 

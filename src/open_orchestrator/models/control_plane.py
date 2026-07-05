@@ -40,6 +40,7 @@ class RowAction(str, Enum):
     FIX = "f"
     MERGE = "m"
     DIFF = "d"
+    DELETE = "x"
 
     @property
     def label(self) -> str:
@@ -52,6 +53,7 @@ _ACTION_LABELS: dict[RowAction, str] = {
     RowAction.FIX: "fix",
     RowAction.MERGE: "merge",
     RowAction.DIFF: "diff",
+    RowAction.DELETE: "delete",
 }
 
 
