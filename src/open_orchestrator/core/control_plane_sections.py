@@ -52,7 +52,7 @@ def needs_you_section(
                 name=name,
                 summary="merge conflict — needs manual resolution",
                 actions=(RowAction.FIX, RowAction.ATTACH),
-                meta={"worktree": name, "reason": "conflict"},
+                meta={"worktree": name, "reason": "conflict", "status": "conflict"},
             )
         )
 
@@ -70,7 +70,13 @@ def needs_you_section(
                 name=s.worktree_name,
                 summary=f"{s.activity_status.value} — {summary}",
                 actions=(RowAction.ATTACH,),
-                meta={"worktree": s.worktree_name, "reason": s.activity_status.value, "branch": s.branch},
+                meta={
+                    "worktree": s.worktree_name,
+                    "reason": s.activity_status.value,
+                    "status": s.activity_status.value,
+                    "branch": s.branch,
+                    "tool": s.ai_tool,
+                },
             )
         )
 
@@ -84,6 +90,8 @@ def needs_you_section(
 
 def ready_to_ship_section(
     merge_queue: Iterable[tuple[str, int, int]],
+    *,
+    statuses: Iterable[WorktreeAIStatus] = (),
 ) -> list[ControlPlaneRow]:
     """Build the READY TO SHIP section.
 
@@ -91,12 +99,28 @@ def ready_to_ship_section(
         merge_queue: Output of ``MergeManager.plan_merge_order()`` —
             tuples of ``(worktree_name, commits_ahead, overlap_count)`` in
             optimal merge order.
+        statuses: Status-tracker rows, used only to enrich each row's meta
+            with ``tool``/``status``/``branch`` for display (the row's own
+            actions/summary never depend on status — a worktree with no
+            status still ships).
     """
     rows: list[ControlPlaneRow] = []
     queue = list(merge_queue)
+    by_name = {s.worktree_name: s for s in statuses}
     for position, (name, ahead, overlaps) in enumerate(queue, start=1):
         downstream_hint = f"queued #{position}/{len(queue)}" if len(queue) > 1 else "ready"
         overlap_hint = f" · {overlaps} overlap" if overlaps else ""
+        meta = {
+            "worktree": name,
+            "commits_ahead": str(ahead),
+            "overlaps": str(overlaps),
+            "position": str(position),
+        }
+        status = by_name.get(name)
+        if status is not None:
+            meta["tool"] = status.ai_tool
+            meta["status"] = status.activity_status.value
+            meta["branch"] = status.branch
         rows.append(
             ControlPlaneRow(
                 id=f"ship:{name}",
@@ -104,12 +128,7 @@ def ready_to_ship_section(
                 name=name,
                 summary=f"+{ahead} commits · {downstream_hint}{overlap_hint}",
                 actions=(RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH),
-                meta={
-                    "worktree": name,
-                    "commits_ahead": str(ahead),
-                    "overlaps": str(overlaps),
-                    "position": str(position),
-                },
+                meta=meta,
             )
         )
     return rows
@@ -143,13 +162,15 @@ def in_flight_section(
                 id=f"inflight:{s.worktree_name}",
                 section=SectionKind.IN_FLIGHT,
                 name=s.worktree_name,
-                summary=f"{elapsed} · {s.ai_tool} · {task}",
+                summary=task,
                 actions=(RowAction.ATTACH,),
                 meta={
                     "worktree": s.worktree_name,
                     "branch": s.branch,
                     "tool": s.ai_tool,
                     "tmux_session": s.tmux_session or "",
+                    "status": "working",
+                    "elapsed": elapsed,
                 },
             )
         )
@@ -177,7 +198,7 @@ def build_all_sections(
         statuses_list,
         conflict_worktrees=conflict_worktrees,
     )
-    ship = ready_to_ship_section(merge_queue)
+    ship = ready_to_ship_section(merge_queue, statuses=statuses_list)
     flight = in_flight_section(statuses_list)
 
     return {

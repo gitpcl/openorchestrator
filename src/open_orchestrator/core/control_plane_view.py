@@ -29,13 +29,14 @@ import shlex
 import subprocess  # noqa: S404 — used with argv lists only, never shell=True
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Container, Vertical, VerticalScroll
+from textual.containers import Container, VerticalScroll
 from textual.widgets import Static
 
 from open_orchestrator.core.control_plane_actions import (
@@ -56,7 +57,7 @@ from open_orchestrator.core.modals import (
     SelectOption,
 )
 from open_orchestrator.core.status import StatusTracker, runtime_status_config
-from open_orchestrator.core.theme import get_active_palette, to_textual_theme
+from open_orchestrator.core.theme import ThemePalette, get_active_palette, to_textual_theme
 from open_orchestrator.models.control_plane import (
     ControlPlaneRow,
     RowAction,
@@ -74,18 +75,46 @@ SECTION_TITLES: dict[SectionKind, str] = {
     SectionKind.IN_FLIGHT: "IN FLIGHT",
 }
 
-SECTION_COLORS: dict[SectionKind, str] = {
-    SectionKind.NEEDS_YOU: "bold red",
-    SectionKind.READY_TO_SHIP: "bold green",
-    SectionKind.IN_FLIGHT: "bold cyan",
-}
-
 # Order is the priority order — top-to-bottom.
 SECTION_ORDER: tuple[SectionKind, ...] = (
     SectionKind.NEEDS_YOU,
     SectionKind.READY_TO_SHIP,
     SectionKind.IN_FLIGHT,
 )
+
+_BLOCKED_STATUSES = frozenset({"blocked", "waiting"})
+_ERROR_STATUSES = frozenset({"error", "conflict"})
+
+
+def _lane_color(kind: SectionKind, palette: ThemePalette) -> str:
+    return {
+        SectionKind.NEEDS_YOU: palette.status_error,
+        SectionKind.READY_TO_SHIP: palette.status_working,
+        SectionKind.IN_FLIGHT: palette.status_completed,
+    }[kind]
+
+
+def _dot_color(row: ControlPlaneRow, lane_color: str, palette: ThemePalette) -> str:
+    status = row.meta.get("status", "")
+    if status in _BLOCKED_STATUSES:
+        return palette.status_blocked
+    if status in _ERROR_STATUSES:
+        return palette.status_error
+    return lane_color
+
+
+def _line_style(base: str, *, focused: bool, palette: ThemePalette) -> str:
+    """Compose a column's base style with the row's focus treatment.
+
+    Hex palettes get a subtle background tint (no reverse-video). ANSI
+    palettes can't tint a background they don't control (surfaces are the
+    Rich name ``"default"``), so focus there is carried by weight instead.
+    """
+    if not focused:
+        return base
+    if palette.is_ansi:
+        return f"{base} bold".strip()
+    return f"{base} on {palette.surface_6dp}".strip()
 
 
 @dataclass
@@ -126,18 +155,56 @@ class SectionWidget(Static):
         self.refresh(layout=True)
 
     def render(self) -> Text:
-        color = SECTION_COLORS[self.kind]
-        title = SECTION_TITLES[self.kind]
-        lines: list[Text] = [Text(f"▸ {title}", style=color) + Text(f"  ({len(self._rows)})", style="dim")]
+        # A trailing blank line (not a CSS margin) puts space between lanes.
+        # VerticalScroll's virtual-size calculation in this Textual version
+        # doesn't account for child margin, so a margin-based gap silently
+        # clips trailing rows out of view with no way to scroll to them —
+        # folding the gap into the widget's own measured content is the
+        # only spacing mechanism that plays nicely with height: auto.
+        palette = get_active_palette()
+        lane_color = _lane_color(self.kind, palette)
+        lines: list[Text] = [self._title_line(lane_color)]
         for i, row in enumerate(self._rows):
-            marker = "▶ " if i == self._focused_row else "  "
-            line_style = "reverse" if i == self._focused_row else ""
-            verbs = " ".join(f"[{a.value}]" for a in row.actions)
-            line = f"{marker}{row.name:<24} {row.summary}"
-            if verbs:
-                line = f"{line}   {verbs}"
-            lines.append(Text(line, style=line_style))
-        text = Text("\n").join(lines)
+            lines.append(self._row_line(row, focused=i == self._focused_row, lane_color=lane_color, palette=palette))
+        if self._rows:
+            lines.append(Text(""))
+        return Text("\n").join(lines)
+
+    def _title_line(self, lane_color: str) -> Text:
+        title = SECTION_TITLES[self.kind]
+        count = len(self._rows)
+        width = self.content_size.width or 80
+        prefix = f"{title}  {count}  "
+        rule = "─" * max(0, width - len(prefix))
+        text = Text(title, style=f"bold {lane_color}")
+        text.append(f"  {count}  ", style=lane_color)
+        text.append(rule, style=f"dim {lane_color}")
+        return text
+
+    def _row_line(
+        self,
+        row: ControlPlaneRow,
+        *,
+        focused: bool,
+        lane_color: str,
+        palette: ThemePalette,
+    ) -> Text:
+        style = partial(_line_style, focused=focused, palette=palette)
+        name = row.name if len(row.name) <= 23 else f"{row.name[:23]}…"
+        provider = row.meta.get("tool", "")
+        elapsed = row.meta.get("elapsed", "")
+        verbs = " ".join(f"[{a.value}]" for a in row.actions)
+
+        text = Text()
+        text.append("› " if focused else "  ", style=style(f"bold {palette.status_completed}"))
+        text.append("● ", style=style(_dot_color(row, lane_color, palette)))
+        text.append(f"{name:<24} ", style=style(f"bold {palette.text_primary}"))
+        text.append(f"{'· ' + provider if provider else '':<11} ", style=style(palette.text_disabled))
+        text.append(row.summary, style=style(palette.text_primary if focused else palette.text_secondary))
+        if elapsed:
+            text.append(f"  {elapsed}", style=style(palette.text_disabled))
+        if verbs:
+            text.append(f"   {verbs}", style=style(lane_color if focused else palette.text_disabled))
         return text
 
     @property
@@ -151,9 +218,9 @@ class ControlPlaneApp(App[None]):
     CSS = """
     Screen { layout: vertical; background: $background; }
     #header { dock: top; height: 1; background: $panel; color: $text; text-style: bold; padding: 0 1; }
-    #body { width: 1fr; height: 1fr; overflow-y: auto; }
+    #body { width: 1fr; height: 1fr; overflow-y: auto; padding: 1 1 0 1; }
     #footer { dock: bottom; height: 1; background: $panel; color: $text-muted; padding: 0 1; }
-    #toast { dock: bottom; height: 1; background: $primary; color: $text; padding: 0 1; display: none; }
+    #toast { dock: bottom; height: 1; background: $panel; color: $text; padding: 0 1; display: none; }
     #toast.visible { display: block; }
     """
 
@@ -195,12 +262,15 @@ class ControlPlaneApp(App[None]):
 
     def compose(self) -> ComposeResult:
         yield Static(" CONTROL PLANE", id="header")
+        # Sections mount directly into VerticalScroll — an intermediate
+        # Vertical() wrapper here breaks virtual-size/scroll calculation
+        # for height:auto descendants in this Textual version, silently
+        # clipping trailing rows out of view with no way to scroll to them.
         with VerticalScroll(id="body"):
-            with Vertical():
-                for kind in SECTION_ORDER:
-                    widget = SectionWidget(kind, id=f"section-{kind.value}")
-                    self._section_widgets[kind] = widget
-                    yield widget
+            for kind in SECTION_ORDER:
+                widget = SectionWidget(kind, id=f"section-{kind.value}")
+                self._section_widgets[kind] = widget
+                yield widget
         with Container():
             yield Static("", id="toast")
             yield Static(self._build_footer(), id="footer")
@@ -287,11 +357,24 @@ class ControlPlaneApp(App[None]):
             header_widget = self.query_one("#header", Static)
         except Exception:  # noqa: BLE001
             return
+        header_widget.update(self._build_header())
 
-        total_rows = sum(len(rows) for rows in self._sections.values())
-        project = self._repo_root.name
+    def _build_header(self) -> Text:
+        """Project name, a colored count per lane, then the clock + usage line."""
+        palette = get_active_palette()
+        dim = palette.text_disabled
+        text = Text(f" {self._repo_root.name}", style=f"bold {palette.text_primary}")
+        text.append("  ·  ", style=dim)
+        lanes = ((SectionKind.NEEDS_YOU, "needs you"), (SectionKind.READY_TO_SHIP, "ready"), (SectionKind.IN_FLIGHT, "in flight"))
+        for i, (kind, label) in enumerate(lanes):
+            count = len(self._sections.get(kind, []))
+            color = _lane_color(kind, palette) if count else dim
+            text.append("   " if i else "", style=dim)
+            text.append(f"● {count} {label}", style=color)
         usage = f" · {self._usage_line}" if self._usage_line else ""
-        header_widget.update(f" {project} · {total_rows} rows · {datetime.now().strftime('%H:%M:%S')}{usage}")
+        text.append("  ·  ", style=dim)
+        text.append(f"{datetime.now().strftime('%H:%M:%S')}{usage}", style=dim)
+        return text
 
     def _render_sections(self) -> None:
         all_rows = list(self._iter_rows())
@@ -324,13 +407,21 @@ class ControlPlaneApp(App[None]):
         Always shows nav / new / quit; between them it lists only the verbs
         that actually apply to the focused row, so the UI teaches itself.
         """
-        parts = ["[bold]↑↓[/bold] [dim]nav[/dim]", "[bold]n[/bold] [dim]new[/dim]"]
+        palette = get_active_palette()
+        accent = palette.status_completed
+        dim = palette.text_secondary
+        sep = f"  [{palette.text_disabled}]·[/{palette.text_disabled}]  "
+
+        def _key(key: str, label: str) -> str:
+            return f"[bold {accent}]{key}[/bold {accent}] [{dim}]{label}[/{dim}]"
+
+        parts = [_key("↑↓", "nav"), _key("n", "new")]
         row = self._current_row()
         if row is not None:
             for action in row.actions:
-                parts.append(f"[bold]{action.value}[/bold] [dim]{action.label}[/dim]")
-        parts.append("[bold]q[/bold] [dim]quit[/dim]")
-        return "  |  ".join(parts)
+                parts.append(_key(action.value, action.label))
+        parts.append(_key("q", "quit"))
+        return sep.join(parts)
 
     def _update_footer(self) -> None:
         try:
@@ -503,7 +594,14 @@ class ControlPlaneApp(App[None]):
             toast = self.query_one("#toast", Static)
         except Exception:  # noqa: BLE001
             return
-        toast.update(Text(f" {message}"))
+        palette = get_active_palette()
+        color = {
+            "info": palette.toast_info,
+            "warn": palette.toast_warning,
+            "error": palette.toast_error,
+            "success": palette.toast_success,
+        }.get(variant, palette.toast_info)
+        toast.update(Text(f" ● {message}", style=color))
         toast.add_class("visible")
         self.set_timer(3.0 if variant == "info" else 5.0, lambda: toast.remove_class("visible"))
 

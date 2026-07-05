@@ -42,6 +42,7 @@ class TestNeedsYouSection:
         assert rows[0].section == SectionKind.NEEDS_YOU
         assert RowAction.FIX in rows[0].actions
         assert rows[0].meta["reason"] == "conflict"
+        assert rows[0].meta["status"] == "conflict"
 
     def test_blocked_status_surfaces(self) -> None:
         s = _status("wt-blocked", activity_status=AIActivityStatus.BLOCKED, current_task="needs input")
@@ -49,12 +50,15 @@ class TestNeedsYouSection:
         assert len(rows) == 1
         assert "blocked" in rows[0].summary
         assert RowAction.ATTACH in rows[0].actions
+        assert rows[0].meta["status"] == "blocked"
+        assert rows[0].meta["tool"] == "claude"
 
     def test_error_status_surfaces(self) -> None:
         s = _status("wt-err", activity_status=AIActivityStatus.ERROR)
         rows = needs_you_section(statuses=[s])
         assert len(rows) == 1
         assert rows[0].meta["reason"] == "error"
+        assert rows[0].meta["status"] == "error"
 
     def test_conflict_takes_precedence_over_status(self) -> None:
         s = _status("wt", activity_status=AIActivityStatus.BLOCKED)
@@ -91,6 +95,18 @@ class TestReadyToShipSection:
         rows = ready_to_ship_section([("a", 1, 0)])
         assert rows[0].actions == (RowAction.SHIP, RowAction.DIFF, RowAction.ATTACH)
 
+    def test_meta_enriched_when_status_matches(self) -> None:
+        s = _status("a", ai_tool="droid", activity_status=AIActivityStatus.IDLE, branch="feat/a")
+        rows = ready_to_ship_section([("a", 3, 0)], statuses=[s])
+        assert rows[0].meta["tool"] == "droid"
+        assert rows[0].meta["status"] == "idle"
+        assert rows[0].meta["branch"] == "feat/a"
+
+    def test_meta_unenriched_when_no_matching_status(self) -> None:
+        rows = ready_to_ship_section([("a", 3, 0)], statuses=[_status("other-wt")])
+        assert "tool" not in rows[0].meta
+        assert "status" not in rows[0].meta
+
 
 class TestInFlightSection:
     def test_only_working(self) -> None:
@@ -106,6 +122,18 @@ class TestInFlightSection:
         ss = [_status("wt", activity_status=AIActivityStatus.WORKING)]
         rows = in_flight_section(ss)
         assert RowAction.ATTACH in rows[0].actions
+
+    def test_summary_is_task_only(self) -> None:
+        """Tool + elapsed moved to dedicated row columns — no longer prefixed onto summary."""
+        s = _status("wt", activity_status=AIActivityStatus.WORKING, current_task="build the thing", ai_tool="pi")
+        rows = in_flight_section([s], now=s.updated_at)
+        assert rows[0].summary == "build the thing"
+
+    def test_meta_carries_status_and_elapsed(self) -> None:
+        s = _status("wt", activity_status=AIActivityStatus.WORKING)
+        rows = in_flight_section([s], now=s.updated_at)
+        assert rows[0].meta["status"] == "working"
+        assert rows[0].meta["elapsed"] == "0s"
 
 
 class TestBuildAllSections:

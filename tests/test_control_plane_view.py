@@ -131,7 +131,10 @@ async def test_board_has_nonzero_height(tmp_path) -> None:  # noqa: ANN001
         widgets = {w.kind: w for w in app.query(SectionWidget)}
         for kind in SectionKind:
             widget = widgets[kind]
-            expected_height = len(widget.render().plain.splitlines())
+            # count("\n") + 1, not splitlines(): a trailing blank spacer line
+            # (Text("") appended after the last row) is a real rendered row,
+            # but str.splitlines() silently drops a trailing empty element.
+            expected_height = widget.render().plain.count("\n") + 1
             assert expected_height > 0
             assert widget.size.height == expected_height, f"{kind} collapsed to height {widget.size.height}"
 
@@ -168,6 +171,38 @@ async def test_section_height_grows_with_rows(tmp_path) -> None:  # noqa: ANN001
 
 
 @pytest.mark.asyncio
+async def test_body_scroll_reaches_overflowing_rows(tmp_path) -> None:  # noqa: ANN001
+    """Regression: an intermediate Vertical() wrapper inside VerticalScroll(id="body")
+    broke virtual-size calculation for height:auto descendants in this Textual
+    version — sections measured their own height correctly, but the scroll
+    container never learned its content grew, so #body reported no overflow
+    and rows past the viewport were unreachable by any amount of scrolling.
+    """
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test(size=(110, 8)) as pilot:  # deliberately shorter than the content
+        await pilot.pause()
+        app._sections[SectionKind.IN_FLIGHT] = [
+            ControlPlaneRow(
+                id=f"inflight:{i}",
+                section=SectionKind.IN_FLIGHT,
+                name=f"wt-{i}",
+                summary="working",
+                actions=(RowAction.ATTACH,),
+                meta={"worktree": f"wt-{i}"},
+            )
+            for i in range(10)
+        ]
+        app._render_sections()
+        await pilot.pause()
+
+        body = app.query_one("#body")
+        total_widget_height = sum(w.size.height for w in app.query(SectionWidget) if "empty" not in w.classes)
+        assert total_widget_height > body.size.height, "test setup should overflow the viewport"
+        assert body.virtual_size.height >= total_widget_height
+        assert body.max_scroll_y > 0
+
+
+@pytest.mark.asyncio
 async def test_render_focus_marker(tmp_path) -> None:  # noqa: ANN001
     app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
     async with app.run_test() as pilot:
@@ -183,8 +218,113 @@ async def test_render_focus_marker(tmp_path) -> None:  # noqa: ANN001
         widget.update_rows([row], focused_row=0)
         rendered = widget.render()
         text = rendered.plain
-        assert "▶" in text
+        assert "›" in text
+        assert "●" in text
         assert "[s]" in text
+
+
+def test_render_no_reverse_video_uses_background_tint() -> None:
+    """Focus must never rely on reverse-video — a subtle bg tint instead."""
+    set_active_palette("dark")
+    widget = SectionWidget(SectionKind.READY_TO_SHIP)
+    row = ControlPlaneRow(id="x", section=SectionKind.READY_TO_SHIP, name="wt", summary="+2 commits", actions=(RowAction.SHIP,))
+    widget.update_rows([row], focused_row=0)
+    rendered = widget.render()
+
+    focused_line_start = rendered.plain.index("\n") + 1
+    focused_spans = [s for s in rendered.spans if s.start >= focused_line_start]
+    assert focused_spans, "expected styled spans on the focused row"
+    for span in focused_spans:
+        style = str(span.style)
+        assert "reverse" not in style
+        assert f"on {DARK_PALETTE.surface_6dp}" in style
+
+
+def test_render_name_truncation() -> None:
+    widget = SectionWidget(SectionKind.READY_TO_SHIP)
+    row = ControlPlaneRow(
+        id="x",
+        section=SectionKind.READY_TO_SHIP,
+        name="a-very-long-worktree-name-indeed",
+        summary="+1 commits",
+        actions=(),
+    )
+    widget.update_rows([row], focused_row=-1)
+    text = widget.render().plain
+    assert "a-very-long-worktree-na…" in text
+    assert "a-very-long-worktree-name-indeed" not in text
+
+
+def test_render_provider_label_is_dim() -> None:
+    set_active_palette("dark")
+    widget = SectionWidget(SectionKind.IN_FLIGHT)
+    row = ControlPlaneRow(
+        id="x",
+        section=SectionKind.IN_FLIGHT,
+        name="wt",
+        summary="doing things",
+        actions=(),
+        meta={"tool": "droid"},
+    )
+    widget.update_rows([row], focused_row=-1)
+    rendered = widget.render()
+    assert "· droid" in rendered.plain
+    provider_spans = [s for s in rendered.spans if rendered.plain[s.start : s.end].strip().startswith("· droid")]
+    assert provider_spans
+    assert all(DARK_PALETTE.text_disabled in str(s.style) for s in provider_spans)
+
+
+def test_render_blocked_status_gets_amber_dot() -> None:
+    set_active_palette("dark")
+    widget = SectionWidget(SectionKind.NEEDS_YOU)
+    row = ControlPlaneRow(
+        id="x",
+        section=SectionKind.NEEDS_YOU,
+        name="wt",
+        summary="blocked",
+        actions=(RowAction.ATTACH,),
+        meta={"status": "blocked"},
+    )
+    widget.update_rows([row], focused_row=-1)
+    rendered = widget.render()
+    dot_index = rendered.plain.index("●")
+    dot_span = next(s for s in rendered.spans if s.start <= dot_index < s.end)
+    assert DARK_PALETTE.status_blocked in str(dot_span.style)
+
+
+@pytest.mark.parametrize("palette_name", ["dark-ansi", "light-ansi"])
+def test_render_ansi_palette_does_not_crash(palette_name: str) -> None:
+    """ANSI palettes hold Rich color names — render must not raise, and
+    focus must fall back to bold weight (no 'on default' background)."""
+    set_active_palette(palette_name)
+    widget = SectionWidget(SectionKind.READY_TO_SHIP)
+    row = ControlPlaneRow(id="x", section=SectionKind.READY_TO_SHIP, name="wt", summary="+2 commits", actions=(RowAction.SHIP,))
+    widget.update_rows([row], focused_row=0)
+    rendered = widget.render()
+
+    focused_line_start = rendered.plain.index("\n") + 1
+    focused_spans = [s for s in rendered.spans if s.start >= focused_line_start]
+    assert focused_spans
+    for span in focused_spans:
+        style = str(span.style)
+        assert "on default" not in style
+        assert "bold" in style
+
+
+@pytest.mark.asyncio
+async def test_header_shows_all_three_lane_counts(tmp_path) -> None:  # noqa: ANN001
+    set_active_palette("dark")
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app._sections[SectionKind.NEEDS_YOU] = [
+            ControlPlaneRow(id="n", section=SectionKind.NEEDS_YOU, name="wt", summary="s", actions=())
+        ]
+        _seed_ready_to_ship_row(app, RowAction.SHIP)
+        header_text = app._build_header().plain
+        assert "needs you" in header_text
+        assert "ready" in header_text
+        assert "in flight" in header_text
 
 
 @pytest.mark.asyncio
