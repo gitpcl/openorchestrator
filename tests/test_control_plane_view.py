@@ -73,6 +73,91 @@ async def test_empty_section_gets_empty_class(tmp_path) -> None:  # noqa: ANN001
 
 
 @pytest.mark.asyncio
+async def test_board_has_nonzero_height(tmp_path) -> None:  # noqa: ANN001
+    """Regression: sections must not collapse to height 0 once rows exist.
+
+    A ``layout: vertical`` rule on a childless render()-based Static makes
+    Textual auto-size the widget from its children (there are none) instead
+    of its rendered content, collapsing every section to height 0 even with
+    rows loaded — the board rendered nothing while claiming N rows in the
+    header.
+    """
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test(size=(110, 32)) as pilot:
+        await pilot.pause()
+        app._sections[SectionKind.NEEDS_YOU] = [
+            ControlPlaneRow(
+                id="needs:x",
+                section=SectionKind.NEEDS_YOU,
+                name="wt-a",
+                summary="blocked",
+                actions=(RowAction.FIX,),
+                meta={"worktree": "wt-a"},
+            )
+        ]
+        app._sections[SectionKind.READY_TO_SHIP] = [
+            ControlPlaneRow(
+                id="ship:x",
+                section=SectionKind.READY_TO_SHIP,
+                name="wt-b",
+                summary="+2 commits",
+                actions=(RowAction.SHIP,),
+                meta={"worktree": "wt-b"},
+            )
+        ]
+        app._sections[SectionKind.IN_FLIGHT] = [
+            ControlPlaneRow(
+                id="inflight:x",
+                section=SectionKind.IN_FLIGHT,
+                name="wt-c",
+                summary="working",
+                actions=(RowAction.ATTACH,),
+                meta={"worktree": "wt-c"},
+            )
+        ]
+        app._render_sections()
+        await pilot.pause()
+
+        widgets = {w.kind: w for w in app.query(SectionWidget)}
+        for kind in SectionKind:
+            widget = widgets[kind]
+            expected_height = len(widget.render().plain.splitlines())
+            assert expected_height > 0
+            assert widget.size.height == expected_height, f"{kind} collapsed to height {widget.size.height}"
+
+        assert app.query_one("#body").size.height > 0
+
+
+@pytest.mark.asyncio
+async def test_section_height_grows_with_rows(tmp_path) -> None:  # noqa: ANN001
+    """Regression: update_rows() must trigger a real relayout, not a stale one."""
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test(size=(110, 32)) as pilot:
+        await pilot.pause()
+        widget = next(w for w in app.query(SectionWidget) if w.kind == SectionKind.READY_TO_SHIP)
+
+        def _row(name: str) -> ControlPlaneRow:
+            return ControlPlaneRow(
+                id=f"ship:{name}",
+                section=SectionKind.READY_TO_SHIP,
+                name=name,
+                summary="+1 commits",
+                actions=(RowAction.SHIP,),
+                meta={"worktree": name},
+            )
+
+        widget.update_rows([_row("wt-a")], focused_row=0)
+        await pilot.pause()
+        height_one = widget.size.height
+
+        widget.update_rows([_row("wt-a"), _row("wt-b"), _row("wt-c")], focused_row=0)
+        await pilot.pause()
+        height_three = widget.size.height
+
+        assert height_three > height_one
+
+
+@pytest.mark.asyncio
 async def test_render_focus_marker(tmp_path) -> None:  # noqa: ANN001
     app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
     async with app.run_test() as pilot:

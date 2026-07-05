@@ -100,7 +100,6 @@ class SectionWidget(Static):
 
     DEFAULT_CSS = """
     SectionWidget {
-        layout: vertical;
         width: 1fr;
         height: auto;
         padding: 0 1;
@@ -123,14 +122,12 @@ class SectionWidget(Static):
             self.add_class("empty")
         else:
             self.remove_class("empty")
-        self.refresh()
+        self.refresh(layout=True)
 
     def render(self) -> Text:
         color = SECTION_COLORS[self.kind]
         title = SECTION_TITLES[self.kind]
-        text = Text()
-        text.append(f"▸ {title}", style=color)
-        text.append(f"  ({len(self._rows)})\n", style="dim")
+        lines: list[Text] = [Text(f"▸ {title}", style=color) + Text(f"  ({len(self._rows)})", style="dim")]
         for i, row in enumerate(self._rows):
             marker = "▶ " if i == self._focused_row else "  "
             line_style = "reverse" if i == self._focused_row else ""
@@ -138,7 +135,8 @@ class SectionWidget(Static):
             line = f"{marker}{row.name:<24} {row.summary}"
             if verbs:
                 line = f"{line}   {verbs}"
-            text.append(line + "\n", style=line_style)
+            lines.append(Text(line, style=line_style))
+        text = Text("\n").join(lines)
         return text
 
     @property
