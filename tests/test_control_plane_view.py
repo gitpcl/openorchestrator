@@ -12,6 +12,8 @@ from open_orchestrator.core.control_plane_view import (
     ControlPlaneApp,
     SectionWidget,
 )
+from open_orchestrator.core.modals import ConfirmModal, InputModal, SearchableSelectModal, SelectOption
+from open_orchestrator.core.theme import DARK_PALETTE, LIGHT_PALETTE, reset_detection_cache, set_active_palette
 from open_orchestrator.models.control_plane import ControlPlaneRow, RowAction, SectionKind
 
 
@@ -50,6 +52,14 @@ def _isolated_status_db(tmp_path, monkeypatch):  # noqa: ANN001
     the moment a real ``owt new`` has ever run on the developer machine).
     """
     monkeypatch.setenv("OWT_DB_PATH", str(tmp_path / "status.db"))
+
+
+@pytest.fixture(autouse=True)
+def _reset_active_palette():  # noqa: ANN201
+    """set_active_palette mutates process-wide state — restore dark after each test."""
+    yield
+    reset_detection_cache()
+    set_active_palette("dark")
 
 
 @pytest.mark.asyncio
@@ -301,3 +311,99 @@ async def test_diff_key_toasts_when_refs_unresolvable(tmp_path, monkeypatch) -> 
         await pilot.pause()
 
     assert called["suspended"] is False
+
+
+# ---------------------------------------------------------------------------
+# Theming (Phase 2): the app + modals must render with the active ThemePalette
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_app_activates_owt_dark_theme(tmp_path) -> None:  # noqa: ANN001
+    set_active_palette("dark")
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert app.theme == "owt-dark"
+
+
+@pytest.mark.asyncio
+async def test_app_activates_owt_light_theme(tmp_path) -> None:  # noqa: ANN001
+    set_active_palette("light")
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert app.theme == "owt-light"
+
+
+@pytest.mark.asyncio
+async def test_app_activates_ansi_dark_theme_for_ansi_palette(tmp_path) -> None:  # noqa: ANN001
+    set_active_palette("dark-ansi")
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert app.theme == "ansi-dark"
+
+
+@pytest.mark.asyncio
+async def test_app_activates_ansi_light_theme_for_ansi_palette(tmp_path) -> None:  # noqa: ANN001
+    set_active_palette("light-ansi")
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        assert app.theme == "ansi-light"
+
+
+@pytest.mark.asyncio
+async def test_input_modal_matches_palette_after_theming(tmp_path) -> None:  # noqa: ANN001
+    """InputModal's $surface / $accent must resolve to the active palette."""
+    set_active_palette("dark")
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.push_screen(InputModal("prompt"))
+        await pilot.pause()
+        dialog = app.screen.query_one("#input-dialog")
+        assert dialog.styles.background.hex == DARK_PALETTE.surface_1dp
+        _border_style, border_color = app.screen.query_one("#modal-input").styles.border_left
+        assert border_color.hex == DARK_PALETTE.status_completed
+
+
+@pytest.mark.asyncio
+async def test_confirm_modal_matches_palette_after_theming(tmp_path) -> None:  # noqa: ANN001
+    set_active_palette("dark")
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.push_screen(ConfirmModal("sure?"))
+        await pilot.pause()
+        dialog = app.screen.query_one("#confirm-dialog")
+        assert dialog.styles.background.hex == DARK_PALETTE.surface_1dp
+
+
+@pytest.mark.asyncio
+async def test_select_modal_matches_palette_after_theming(tmp_path) -> None:  # noqa: ANN001
+    """SearchableSelectModal's dialog bg and highlighted-row boost must match."""
+    set_active_palette("dark")
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        options = [SelectOption(value="a", label="Option A")]
+        app.push_screen(SearchableSelectModal("pick", options))
+        await pilot.pause()
+        dialog = app.screen.query_one("#select-dialog")
+        assert dialog.styles.background.hex == DARK_PALETTE.surface_1dp
+        highlighted = app.screen.query_one(".select-item.highlighted")
+        assert highlighted.styles.background.hex == DARK_PALETTE.surface_12dp
+
+
+@pytest.mark.asyncio
+async def test_modal_matches_palette_under_light_theme(tmp_path) -> None:  # noqa: ANN001
+    set_active_palette("light")
+    app = ControlPlaneApp(repo_root=tmp_path, refresh_seconds=999)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        app.push_screen(ConfirmModal("sure?"))
+        await pilot.pause()
+        dialog = app.screen.query_one("#confirm-dialog")
+        assert dialog.styles.background.hex == LIGHT_PALETTE.surface_1dp

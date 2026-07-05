@@ -56,6 +56,7 @@ from open_orchestrator.core.modals import (
     SelectOption,
 )
 from open_orchestrator.core.status import StatusTracker, runtime_status_config
+from open_orchestrator.core.theme import get_active_palette, to_textual_theme
 from open_orchestrator.models.control_plane import (
     ControlPlaneRow,
     RowAction,
@@ -205,6 +206,7 @@ class ControlPlaneApp(App[None]):
             yield Static(self._build_footer(), id="footer")
 
     def on_mount(self) -> None:
+        self._apply_theme()
         # Local-only usage signal: count this launch, then snapshot the
         # 30-day summary once so the header doesn't re-query every tick.
         self._tracker.record_usage("control_plane")
@@ -214,6 +216,21 @@ class ControlPlaneApp(App[None]):
         self._usage_line = f"30d: {started} started · {launches} launches"
         self.set_interval(self._refresh_seconds, self._tick)
         self.call_after_refresh(self._tick)
+
+    def _apply_theme(self) -> None:
+        """Register and activate the active ThemePalette as a Textual theme.
+
+        Runs before the first tick so there's no stock-theme flash. ANSI
+        palettes hold Rich color names, not hex, so they route to Textual's
+        builtin ansi-passthrough theme instead of a converted Theme.
+        """
+        palette = get_active_palette()
+        if palette.is_ansi:
+            self.theme = palette.textual_theme  # "ansi-dark" / "ansi-light" — builtin
+            return
+        theme = to_textual_theme(palette)
+        self.register_theme(theme)
+        self.theme = theme.name
 
     def on_unmount(self) -> None:
         try:

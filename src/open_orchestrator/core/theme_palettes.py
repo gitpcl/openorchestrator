@@ -212,7 +212,7 @@ DARK_ANSI_PALETTE = ThemePalette(
     toast_success="green",
     toast_warning="yellow",
     toast_error="red",
-    textual_theme="textual-ansi",
+    textual_theme="ansi-dark",
 )
 
 
@@ -249,7 +249,7 @@ LIGHT_ANSI_PALETTE = ThemePalette(
     toast_success="green",
     toast_warning="yellow",
     toast_error="red",
-    textual_theme="textual-ansi",
+    textual_theme="ansi-light",
 )
 
 

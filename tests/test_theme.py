@@ -26,6 +26,7 @@ from open_orchestrator.core.theme import (
     reset_detection_cache,
     set_active_palette,
     status_color,
+    to_textual_theme,
 )
 
 
@@ -71,8 +72,10 @@ class TestPaletteShape:
     def test_textual_theme_assigned(self) -> None:
         assert DARK_PALETTE.textual_theme == "textual-dark"
         assert LIGHT_PALETTE.textual_theme == "textual-light"
-        assert DARK_ANSI_PALETTE.textual_theme == "textual-ansi"
-        assert LIGHT_ANSI_PALETTE.textual_theme == "textual-ansi"
+        # Real Textual 8 builtin ansi-passthrough theme names — "textual-ansi"
+        # is not a registered theme and raises InvalidThemeError if used.
+        assert DARK_ANSI_PALETTE.textual_theme == "ansi-dark"
+        assert LIGHT_ANSI_PALETTE.textual_theme == "ansi-light"
 
 
 class TestGetPalette:
@@ -247,6 +250,52 @@ class TestPaletteRegistry:
     def test_palettes_dict_values_are_palettes(self) -> None:
         for value in PALETTES.values():
             assert isinstance(value, ThemePalette)
+
+
+class TestToTextualTheme:
+    def test_dark_palette_maps_material_colors(self) -> None:
+        theme = to_textual_theme(DARK_PALETTE)
+        assert theme.name == "owt-dark"
+        assert theme.background == DARK_PALETTE.background
+        assert theme.surface == DARK_PALETTE.surface_1dp
+        assert theme.panel == DARK_PALETTE.header_bg
+        assert theme.accent == DARK_PALETTE.status_completed
+        assert theme.error == DARK_PALETTE.toast_error
+        assert theme.foreground == DARK_PALETTE.text_primary
+        assert theme.dark is True
+
+    def test_dark_palette_variable_overrides(self) -> None:
+        """`boost` rides in `variables`, not the constructor kwarg.
+
+        Textual's ColorSystem only derives `boost` from the constructor
+        kwarg when `panel` is left unset; since we always set `panel`,
+        `variables["boost"]` is the only path that actually lands.
+        """
+        theme = to_textual_theme(DARK_PALETTE)
+        assert theme.variables["text-muted"] == DARK_PALETTE.text_secondary
+        assert theme.variables["text-disabled"] == DARK_PALETTE.text_disabled
+        assert theme.variables["boost"] == DARK_PALETTE.surface_12dp
+
+    def test_light_palette_is_not_dark(self) -> None:
+        theme = to_textual_theme(LIGHT_PALETTE)
+        assert theme.name == "owt-light"
+        assert theme.dark is False
+        assert theme.background == LIGHT_PALETTE.background
+
+    def test_ansi_palette_raises(self) -> None:
+        with pytest.raises(ValueError, match="ANSI"):
+            to_textual_theme(DARK_ANSI_PALETTE)
+        with pytest.raises(ValueError, match="ANSI"):
+            to_textual_theme(LIGHT_ANSI_PALETTE)
+
+    def test_resolved_css_variables_match_palette(self) -> None:
+        """The Theme.variables overrides must actually win once resolved."""
+        theme = to_textual_theme(DARK_PALETTE)
+        resolved = theme.to_color_system().generate()
+        assert resolved["text-muted"] == DARK_PALETTE.text_secondary
+        assert resolved["text-disabled"] == DARK_PALETTE.text_disabled
+        assert resolved["panel"] == DARK_PALETTE.header_bg
+        assert resolved["boost"] == DARK_PALETTE.surface_12dp
 
 
 class TestCursesPickerTheme:

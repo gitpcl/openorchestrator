@@ -6,6 +6,13 @@ Detection (OSC 11 + ``$COLORFGBG``), active-palette state, and the public
 ``PALETTES`` map, the legacy ``COLORS`` / ``STATUS_*`` dicts, and the ANSI
 Rich color tables — lives in :mod:`core.theme_palettes`. Palette names
 are re-exported from here for backwards compatibility.
+
+``to_textual_theme`` converts a hex ``ThemePalette`` into a
+``textual.theme.Theme`` so the Textual control plane can render with the
+same colors as the CLI / curses picker instead of Textual's stock theme.
+The ``textual`` import lives inside that function so this module keeps
+zero import-time dependency on Textual — it's imported by every CLI
+command, not just the ones that launch the TUI.
 """
 
 from __future__ import annotations
@@ -15,6 +22,7 @@ import logging
 import os
 import re
 import sys
+from typing import TYPE_CHECKING
 
 from open_orchestrator.core.theme_palettes import (
     ANSI_STATUS_BORDER_COLORS,
@@ -31,6 +39,9 @@ from open_orchestrator.core.theme_palettes import (
     ThemePalette,
     refresh_legacy_dicts,
 )
+
+if TYPE_CHECKING:
+    from textual.theme import Theme
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +64,7 @@ __all__ = [
     "reset_detection_cache",
     "set_active_palette",
     "status_color",
+    "to_textual_theme",
 ]
 
 
@@ -246,3 +258,53 @@ def get_active_palette() -> ThemePalette:
 def status_color(status: str) -> str:
     """Return an ANSI color name suitable for Rich markup for a status."""
     return ANSI_STATUS_COLORS.get(status, "white")
+
+
+# ---------------------------------------------------------------------------
+# Textual theme conversion
+# ---------------------------------------------------------------------------
+
+
+def to_textual_theme(palette: ThemePalette) -> Theme:
+    """Convert a hex ``ThemePalette`` into a ``textual.theme.Theme``.
+
+    Registering the result on a Textual ``App`` and setting ``self.theme``
+    to its name makes every ``$variable``-based widget (the control plane,
+    modals) render with this palette instead of Textual's stock theme.
+
+    Only hex palettes are supported — ANSI palettes hold Rich color *names*
+    (e.g. ``"dim"``, ``"default"``), not hex, and have no meaningful
+    ``Theme`` representation. Callers should route ``palette.is_ansi``
+    palettes to the builtin ``"textual-ansi"`` theme instead.
+    """
+    if palette.is_ansi:
+        raise ValueError(f"Cannot build a Textual Theme from ANSI palette '{palette.name}'; use 'textual-ansi'.")
+
+    from textual.theme import Theme
+
+    # Note: Textual's ColorSystem only derives `boost` from the `boost=`
+    # constructor kwarg when `panel` is left unset — it takes an entirely
+    # different (panel-generating) code path once `panel` is explicit,
+    # which never reads `boost` at all. Since we always set `panel`, the
+    # only way to make `boost` land is via the `variables` override map,
+    # which every derived color reads from before falling back.
+    return Theme(
+        name=f"owt-{palette.name}",
+        primary=palette.toast_info,
+        secondary=palette.status_idle,
+        warning=palette.toast_warning,
+        error=palette.toast_error,
+        success=palette.toast_success,
+        accent=palette.status_completed,
+        foreground=palette.text_primary,
+        background=palette.background,
+        surface=palette.surface_1dp,
+        panel=palette.header_bg,
+        dark=not palette.name.startswith("light"),
+        variables={
+            "text-muted": palette.text_secondary,
+            "text-disabled": palette.text_disabled,
+            "border": palette.border_inactive,
+            "boost": palette.surface_12dp,
+        },
+    )
