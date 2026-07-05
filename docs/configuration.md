@@ -84,9 +84,10 @@ Open Orchestrator auto-detects installed AI tools and offers a picker when multi
 | OpenCode | `opencode` | Go-based |
 | Droid | `droid` | `--skip-permissions-unsafe` by default |
 | ClawCore | `clawcore` | Code-as-action engine; **one-shot** — `clawcore run "<task>" "<worktree>" --json` (task passed as argv, not pasted). `curl -fsSL https://raw.githubusercontent.com/clawco-io/clawcore/main/install.sh \| sh` |
+| Copilot | `copilot` | GitHub Copilot CLI; **one-shot** — `copilot -p "<task>" -s --allow-all-tools --no-ask-user` (task passed as argv); `--model` via `COPILOT_MODEL`. `npm install -g @github/copilot` |
 
 Auto-pick priority when multiple are installed: `claude > pi > droid > opencode`
-(others, including `clawcore`, follow alphabetically). Pick any explicitly with `--ai-tool`.
+(others, including `clawcore` and `copilot`, follow alphabetically). Pick any explicitly with `--ai-tool`.
 
 ```bash
 owt new "task" --ai-tool claude --plan-mode
@@ -94,6 +95,7 @@ owt new "task" --ai-tool pi
 owt new "task" --ai-tool opencode
 owt new "task" --ai-tool droid
 owt new "fix the failing test" --ai-tool clawcore   # one-shot, task via argv
+owt new "fix the failing test" --ai-tool copilot     # one-shot, task via argv
 ```
 
 ### Branch Mode (No Worktree)

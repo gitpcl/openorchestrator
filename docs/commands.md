@@ -138,6 +138,7 @@ owt new "Build Stripe integration"                  # default provider
 owt new "Write payment tests" --ai-tool pi          # a different engine in its own worktree
 owt new "Port parser to Rust" --ai-tool droid
 owt new "fix the failing test" --ai-tool clawcore   # ClawCore: code-as-action engine (one-shot)
+owt new "fix the failing test" --ai-tool copilot    # GitHub Copilot CLI (one-shot print mode)
 # -> agents across providers, working in parallel, visible in IN FLIGHT
 # -> Conflict Guard warns if agents touch the same files; conflicts surface in NEEDS YOU
 ```

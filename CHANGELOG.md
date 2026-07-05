@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **GitHub Copilot CLI provider** — `owt new --ai-tool copilot "<task>"`
+  launches [GitHub Copilot CLI](https://github.com/features/copilot) as a
+  first-class, one-shot agent: OWT runs `copilot -p "<task>" -s
+  --allow-all-tools --no-ask-user` so it executes the prompt, prints only the
+  final response, and never blocks on a permission or question prompt.
+  Previously Copilot was only usable via a manual `[tools.copilot]` config
+  block. Model selection passes through via the `COPILOT_MODEL` env var
+  (`--model`).
 - **ClawCore provider** — `owt new --ai-tool clawcore "<task>"` launches
   [ClawCore](https://github.com/clawco-io/clawcore), a code-as-action engine,
   as a one-shot agent: OWT runs `clawcore run "<task>" "<worktree>" --json`

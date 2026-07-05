@@ -1,14 +1,15 @@
 """Registry-based AI tool discovery.
 
 Provides a singleton registry that replaces hardcoded tool lookups.
-Built-in tools (claude, opencode, droid, pi) and detectable extras (codex,
-gemini-cli, aider, amp, kilo-code) are registered at import time. Custom
-tools from config are registered via ``register_custom_tools()``.
+Built-in tools (claude, opencode, droid, pi, copilot) and detectable extras
+(codex, gemini-cli, aider, amp, kilo-code) are registered at import time.
+Custom tools from config are registered via ``register_custom_tools()``.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -271,6 +272,66 @@ class OpenCodeTool:
         return False
 
 
+class CopilotTool:
+    """Built-in GitHub Copilot CLI tool (one-shot, task-via-args).
+
+    Copilot runs the task non-interactively in print mode, so OWT launches it
+    as a one-shot provider: ``copilot -p "<task>" -s --allow-all-tools
+    --no-ask-user`` exits when done. ``-p`` runs a single prompt, ``-s``
+    prints only the final response (clean stdout), and ``--allow-all-tools``
+    + ``--no-ask-user`` keep it from blocking on a permission/question prompt.
+    Like ClawCore it takes the task as argv (``task_via_args``) so the
+    launcher substitutes the prompt instead of pasting into a TUI. Model
+    selection passes through via the ``COPILOT_MODEL`` env var (``--model``).
+    """
+
+    name = "copilot"
+    binary = "copilot"
+    supports_hooks = False
+    supports_headless = True
+    supports_plan_mode = False
+    task_via_args = True
+    install_hint = "Install GitHub Copilot CLI: npm install -g @github/copilot"
+
+    def get_command(
+        self,
+        *,
+        executable_path: str | None = None,
+        plan_mode: bool = False,
+        prompt: str | None = None,
+        worktree: str | None = None,
+    ) -> str:
+        binary = shlex.quote(executable_path) if executable_path else self.binary
+        parts = [binary]
+        if prompt:
+            # -p carries the task as argv, -s prints only the final response;
+            # allow-all-tools + no-ask-user stop it blocking on a permission
+            # or question prompt during a non-interactive run.
+            parts += ["-p", shlex.quote(prompt), "-s", "--allow-all-tools", "--no-ask-user"]
+        model = os.environ.get("COPILOT_MODEL")
+        if model:
+            parts += ["--model", shlex.quote(model)]
+        return " ".join(parts)
+
+    def is_installed(self) -> bool:
+        return _resolve_binary(self.binary, self.get_known_paths()) is not None
+
+    def get_known_paths(self) -> list[Path]:
+        return [
+            Path.home() / ".local" / "bin" / "copilot",
+            Path("/usr/local/bin/copilot"),
+            Path("/opt/homebrew/bin/copilot"),
+        ]
+
+    def install_hooks(
+        self,
+        worktree_path: Path,
+        worktree_name: str,
+        db_path: str | Path | None = None,
+    ) -> bool:
+        return False
+
+
 # Additional AI tools detectable on the system but without hook or
 # headless integration. Users pick them via --ai-tool <name>; they start
 # and status falls back to pane scraping.
@@ -358,6 +419,7 @@ def _register_builtins(registry: ToolRegistry) -> None:
     registry.register(PiTool())
     registry.register(DroidTool())
     registry.register(OpenCodeTool())
+    registry.register(CopilotTool())
     registry.register(_clawcore_tool())
     for name, binary in _EXTRA_BINARIES.items():
         registry.register(
